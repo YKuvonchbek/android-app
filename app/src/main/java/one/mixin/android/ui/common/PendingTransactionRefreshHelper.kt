@@ -2,6 +2,7 @@ package one.mixin.android.ui.common
 
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -11,8 +12,8 @@ import one.mixin.android.db.web3.vo.TransactionStatus
 import one.mixin.android.db.web3.vo.isGaslessSponsorPending
 import one.mixin.android.db.web3.vo.isTerminalTransactionStatus
 import one.mixin.android.job.MixinJobManager
-import one.mixin.android.job.RefreshWeb3BitCoinJob
 import one.mixin.android.job.RefreshWeb3TransactionsJob
+import one.mixin.android.job.RefreshWeb3UtxoJob
 import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.web3.js.Web3Signer
 import timber.log.Timber
@@ -24,7 +25,8 @@ object PendingTransactionRefreshHelper {
         web3ViewModel: Web3ViewModel,
         jobManager: MixinJobManager,
         refreshJob: Job?,
-        onTransactionStatusUpdated: ((hash: String, newStatus: String) -> Unit)? = null
+        onTransactionStatusUpdated: ((hash: String, newStatus: String) -> Unit)? = null,
+        onTransactionHashReplaced: ((oldHash: String, newHash: String) -> Unit)? = null
     ): Job? {
         refreshJob?.cancel()
         return fragment.lifecycleScope.launch {
@@ -32,7 +34,8 @@ object PendingTransactionRefreshHelper {
                 Web3Signer.currentWalletId,
                 web3ViewModel,
                 jobManager,
-                onTransactionStatusUpdated
+                onTransactionStatusUpdated,
+                onTransactionHashReplaced
             )
         }
     }
@@ -46,10 +49,11 @@ object PendingTransactionRefreshHelper {
         walletId: String,
         web3ViewModel: Web3ViewModel,
         jobManager: MixinJobManager,
-        onTransactionStatusUpdated: ((hash: String, newStatus: String) -> Unit)? = null
+        onTransactionStatusUpdated: ((hash: String, newStatus: String) -> Unit)? = null,
+        onTransactionHashReplaced: ((oldHash: String, newHash: String) -> Unit)? = null
     ) {
-        try {
-            while (true) {
+        while (true) {
+            try {
                 val pendingRawTransaction = web3ViewModel.getPendingRawTransactions(walletId)
                 if (pendingRawTransaction.isEmpty().not()) {
                     pendingRawTransaction.forEach { transition ->
@@ -68,6 +72,7 @@ object PendingTransactionRefreshHelper {
                                     chainId = transition.chainId,
                                     updatedAt = sponsorTransaction.updatedAt,
                                 )
+                                onTransactionHashReplaced?.invoke(transition.hash, broadcastTxHash)
                                 return@forEach
                             }
                             val gaslessStatus = sponsorTransaction.toPendingStatusOrNull()
@@ -86,14 +91,12 @@ object PendingTransactionRefreshHelper {
                         val r = web3ViewModel.transaction(transition.hash, transition.chainId)
                         if (r.isSuccess && r.data?.state.isTerminalTransactionStatus()) {
                             val rawTransaction = r.data ?: return@forEach
-                            val rawToInsert =
-                                if (rawTransaction.chainId == Constants.ChainId.BITCOIN_CHAIN_ID) {
-                                    rawTransaction.copy(nonce = transition.nonce)
-                                } else {
-                                    rawTransaction
-                                }
-                            val btcRawTransactionHexToDeleteOutputs: String? =
-                                if (transition.chainId == Constants.ChainId.BITCOIN_CHAIN_ID && rawTransaction.state == TransactionStatus.NOT_FOUND.value) {
+                            val rawToInsert = rawTransaction.copy(
+                                account = transition.account,
+                                nonce = if (rawTransaction.chainId in Constants.Web3UtxoChainIds) transition.nonce else rawTransaction.nonce,
+                            )
+                            val utxoRawTransactionHexToDeleteOutputs: String? =
+                                if (transition.chainId in Constants.Web3UtxoChainIds && rawTransaction.state == TransactionStatus.NOT_FOUND.value) {
                                     transition.raw
                                 } else {
                                     null
@@ -103,14 +106,14 @@ object PendingTransactionRefreshHelper {
                                 hash = transition.hash,
                                 chainId = transition.chainId,
                                 status = rawTransaction.state,
-                                btcRawTransactionHexToDeleteOutputs = btcRawTransactionHexToDeleteOutputs,
+                                utxoRawTransactionHexToDeleteOutputs = utxoRawTransactionHexToDeleteOutputs,
                             )
                             if (r.data?.state.isTerminalTransactionStatus()) {
                                 if (r.data?.state == TransactionStatus.SUCCESS.value) {
                                     jobManager.addJobInBackground(RefreshWeb3TransactionsJob(walletId))
                                 }
-                                if (transition.chainId == Constants.ChainId.BITCOIN_CHAIN_ID && r.data?.state == TransactionStatus.NOT_FOUND.value) {
-                                    jobManager.addJobInBackground(RefreshWeb3BitCoinJob(walletId))
+                                if (transition.chainId in Constants.Web3UtxoChainIds && r.data?.state == TransactionStatus.NOT_FOUND.value) {
+                                    jobManager.addJobInBackground(RefreshWeb3UtxoJob(walletId, transition.chainId))
                                 }
                                 onTransactionStatusUpdated?.invoke(transition.hash, r.data?.state!!)
                             }
@@ -120,9 +123,12 @@ object PendingTransactionRefreshHelper {
                 } else {
                     delay(15_000)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e)
+                delay(5_000)
             }
-        } catch (e: Exception) {
-            Timber.e(e)
         }
     }
 }

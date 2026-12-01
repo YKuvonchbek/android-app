@@ -62,7 +62,6 @@ import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.ResponseError
 import one.mixin.android.api.request.web3.EstimateFeeRequest
 import one.mixin.android.api.request.web3.SubmitGaslessTxRequest
-import one.mixin.android.api.request.web3.WEB3_FEE_TYPE_FREE
 import one.mixin.android.api.request.web3.Web3RawTransactionRequest
 import one.mixin.android.api.response.CreateLimitOrderResponse
 import one.mixin.android.api.response.web3.EthGaslessTxPayload
@@ -73,6 +72,7 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.buildTransaction
 import one.mixin.android.db.web3.vo.getChainFromName
+import one.mixin.android.db.web3.vo.isTransferSupported
 import one.mixin.android.extension.base64Encode
 import one.mixin.android.extension.booleanFromAttribute
 import one.mixin.android.extension.composeDp
@@ -83,7 +83,6 @@ import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.notNullWithElse
 import one.mixin.android.extension.nowInUtc
 import one.mixin.android.extension.putLong
-import one.mixin.android.extension.screenHeight
 import one.mixin.android.extension.stripAmountZero
 import one.mixin.android.extension.updatePinCheck
 import one.mixin.android.extension.withArgs
@@ -121,6 +120,7 @@ import one.mixin.android.vo.toUser
 import one.mixin.android.web3.Rpc
 import one.mixin.android.web3.js.JsSignMessage
 import one.mixin.android.web3.js.Web3Signer
+import one.mixin.android.widget.bottomSheetHeight
 import one.mixin.android.widget.components.MixinButton
 import org.sol4k.Base58
 import org.sol4k.Constants.SIGNATURE_LENGTH
@@ -136,8 +136,24 @@ import java.util.UUID
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 
+internal enum class LimitSenderAddressRoute {
+    SOLANA,
+    UTXO,
+    EVM,
+    UNSUPPORTED,
+}
+
+internal fun resolveLimitSenderAddressRoute(chainId: String): LimitSenderAddressRoute = when {
+    chainId == Constants.ChainId.Solana -> LimitSenderAddressRoute.SOLANA
+    chainId in Constants.Web3UtxoChainIds -> LimitSenderAddressRoute.UTXO
+    chainId in Constants.Web3EvmChainIds -> LimitSenderAddressRoute.EVM
+    else -> LimitSenderAddressRoute.UNSUPPORTED
+}
+
 @AndroidEntryPoint
 class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
 
     companion object {
         const val TAG = "LimitTransferBottomSheetDialogFragment"
@@ -515,7 +531,7 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     }
 
     override fun getBottomSheetHeight(view: View): Int {
-        return requireContext().screenHeight() - view.getSafeAreaInsetsTop()
+        return requireContext().bottomSheetHeight() - view.getSafeAreaInsetsTop()
     }
 
     private var onDoneAction: (() -> Unit)? = null
@@ -558,7 +574,7 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                             val sig = tx.signatures.first()
                             val rawTx = tx.serialize().base64Encode()
                             val request = Web3RawTransactionRequest(Constants.ChainId.Solana, rawTx, tx.message.accounts[0].toBase58(), null)
-                            val response = bottomViewModel.postRawTx(rawTx, Constants.ChainId.Solana, tx.message.accounts[0].toBase58(), inAsset.assetId)
+                            val response = bottomViewModel.postRawTx(rawTx, Constants.ChainId.Solana, tx.message.accounts[0].toBase58(), to = requireNotNull(depositDestination), assetId = inAsset.assetId)
                             defaultSharedPreferences.putLong(Constants.BIOMETRIC_PIN_CHECK, System.currentTimeMillis())
                             context?.updatePinCheck()
                             step = Step.Done
@@ -572,7 +588,7 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                                 val nonce = rpc.nonceAt(inAsset.chain.chainId, address) ?: throw IllegalArgumentException("failed to get nonce")
                                 return@ethSignTransaction nonce
                             }
-                            val result = bottomViewModel.postRawTx(pair.first, inAsset.chain.chainId, pair.second, inAsset.assetId)
+                            val result = bottomViewModel.postRawTx(pair.first, inAsset.chain.chainId, pair.second, to = requireNotNull(depositDestination), assetId = inAsset.assetId)
                             defaultSharedPreferences.putLong(Constants.BIOMETRIC_PIN_CHECK, System.currentTimeMillis())
                             context?.updatePinCheck()
                             step = Step.Done
@@ -711,6 +727,9 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
             val token = bottomViewModel.web3TokenItemById(Web3Signer.currentWalletId, inAsset.assetId)
             if (token != null) {
                 try {
+                    if (!token.isTransferSupported()) {
+                        throw IllegalArgumentException(getString(R.string.Not_support))
+                    }
                     this@LimitTransferBottomSheetDialogFragment.token = token
                     chainToken = bottomViewModel.web3TokenItemById(Web3Signer.currentWalletId, token.chainId)
                     asset = chainToken?.toTokenItem()
@@ -833,13 +852,14 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     }
 
     private suspend fun resolveSenderAddress(token: Web3TokenItem): String {
-        return if (token.chainId == Constants.ChainId.Solana) {
-            Web3Signer.solanaAddress
-        } else if (token.chainId == Constants.ChainId.BITCOIN_CHAIN_ID) {
-            val btcAddress = web3ViewModel.getAddressesByChainId(Web3Signer.currentWalletId, Constants.ChainId.BITCOIN_CHAIN_ID)
-            requireNotNull(btcAddress?.destination) { "btc address not found" }
-        } else {
-            Web3Signer.evmAddress
+        return when (resolveLimitSenderAddressRoute(token.chainId)) {
+            LimitSenderAddressRoute.SOLANA -> Web3Signer.solanaAddress
+            LimitSenderAddressRoute.UTXO -> {
+                val utxoAddress = web3ViewModel.getAddressesByChainId(Web3Signer.currentWalletId, token.chainId)
+                requireNotNull(utxoAddress?.destination) { "utxo address not found" }
+            }
+            LimitSenderAddressRoute.EVM -> Web3Signer.evmAddress
+            LimitSenderAddressRoute.UNSUPPORTED -> throw IllegalArgumentException("Not support")
         }
     }
 
@@ -869,6 +889,8 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 fromAddress = fromAddress,
                 toAddress = toAddress,
                 payload = preparedResponse.payload,
+                feeAssetId = transferToken.assetId,
+                feeAmount = normalizeGaslessPendingFeeAmount(gaslessFeeAmount),
                 privateKey = privateKey,
             )
             in Constants.Web3EvmChainIds -> submitEvmGaslessTransfer(
@@ -878,7 +900,8 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 amount = amount,
                 chainId = preparedResponse.chainId,
                 payload = preparedResponse.payload,
-                fee = normalizeGaslessPendingFeeAmount(gaslessFeeAmount),
+                feeAssetId = transferToken.assetId,
+                feeAmount = normalizeGaslessPendingFeeAmount(gaslessFeeAmount),
                 privateKey = privateKey,
             )
             else -> throw IllegalArgumentException("Gasless is not supported for ${transferToken.chainId}")
@@ -891,6 +914,8 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         fromAddress: String,
         toAddress: String,
         payload: JsonElement,
+        feeAssetId: String,
+        feeAmount: String,
         privateKey: ByteArray,
     ) {
         val rawPayload = payload.takeIf { it.isJsonPrimitive }?.asString
@@ -907,13 +932,14 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
             signature != Base58.encode(ByteArray(SIGNATURE_LENGTH))
         } ?: throw IllegalStateException("Gasless Solana transaction signature is missing")
         val now = nowInUtc()
-        web3ViewModel.insertSignedPendingTransaction(
+        web3ViewModel.insertGaslessSignedPendingTransaction(
             hash = txHash,
             chainId = Constants.ChainId.Solana,
             account = fromAddress,
             assetId = token.assetId,
             amount = amount.stripAmountZero(),
-            fee = "0",
+            feeAssetId = feeAssetId,
+            feeAmount = feeAmount,
             to = toAddress,
             raw = rawTx,
             createdAt = now,
@@ -925,7 +951,6 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
             account = fromAddress,
             to = toAddress,
             assetId = token.assetId,
-            feeType = WEB3_FEE_TYPE_FREE,
         )
         if (!response.isSuccess) {
             throw IllegalStateException(response.errorDescription)
@@ -939,7 +964,8 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         amount: String,
         chainId: String,
         payload: JsonElement,
-        fee: String,
+        feeAssetId: String,
+        feeAmount: String,
         privateKey: ByteArray,
     ) {
         if (!payload.isJsonObject) {
@@ -947,12 +973,16 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         }
         val ethPayload = GsonHelper.customGson.fromJson(payload, EthGaslessTxPayload::class.java)
             ?: throw IllegalStateException("Failed to parse gasless EVM payload")
-        val userOpSignature = Web3Signer.signEthMessage(
+        val (userOpSignature, eip7702AuthSignature) = Web3Signer.signEvmGaslessTransfer(
             priv = privateKey,
-            message = ethPayload.signing.userOperation.message,
-            type = JsSignMessage.TYPE_GASLESS_TRANSFER,
+            payload = ethPayload,
+            fromAddress = fromAddress,
+            token = token,
+            amount = amount,
+            recipient = toAddress,
+            feeToken = if (feeAssetId == token.assetId) token else web3ViewModel.web3TokenItemById(token.walletId, feeAssetId),
+            feeAmount = feeAmount,
         )
-        val eip7702AuthSignature = Web3Signer.signEip7702Auth(privateKey, ethPayload.signing.eip7702Auth)
         val response = web3ViewModel.submitGaslessTx(
             SubmitGaslessTxRequest(
                 chainId = chainId,
@@ -972,7 +1002,8 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
             account = fromAddress,
             assetId = token.assetId,
             amount = amount.stripAmountZero(),
-            fee = fee,
+            feeAssetId = feeAssetId,
+            feeAmount = feeAmount,
             to = toAddress,
             nonce = ethPayload.userOperation.nonce,
             createdAt = now,
@@ -1012,7 +1043,7 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         } else if (t.isUtxoException()) {
             t.getUtxoExceptionMsg(requireContext())
         } else {
-            t.message ?: t.toString()
+            ErrorHandler.getErrorMessage(t)
         }
         reportException("$TAG handleException", t)
         step = Step.Error

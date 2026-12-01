@@ -8,7 +8,7 @@ internal data class AnalyticsEvent(
 )
 
 internal object AnalyticsRules {
-    private const val NON_ORGANIC = "Non-Organic"
+    private const val NON_ORGANIC = "Non-organic"
 
     private val directAppsFlyerEvents = setOf(
         "sign_up_start",
@@ -26,9 +26,6 @@ internal object AnalyticsRules {
         "trade_perps_close_end",
         "asset_send_start",
         "asset_send_end",
-        "market_share",
-        "hide_asset",
-        "show_asset",
     )
 
     fun appsFlyerEventName(eventName: String): String? =
@@ -85,6 +82,13 @@ internal object AnalyticsRules {
 
     fun spotOrderDetailEvent(type: String) =
         AnalyticsEvent("trade_spot_order_detail", mapOf("type" to type))
+
+    fun perpsAdjustmentSource(source: String, defaultSource: String): String =
+        when (source) {
+            AnalyticsTracker.PerpsSource.APP_CARD -> AnalyticsTracker.PerpsSource.APP_CARD
+            AnalyticsTracker.MarketDetailSource.SCHEMA, AnalyticsTracker.TradeSource.SCHEMA, AnalyticsTracker.PerpsSource.URL -> AnalyticsTracker.PerpsSource.URL
+            else -> defaultSource
+        }
 
     fun assetVisibilityEvent(
         hidden: Boolean,

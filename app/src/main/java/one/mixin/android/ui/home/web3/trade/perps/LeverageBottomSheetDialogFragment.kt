@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -48,15 +49,17 @@ import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.putInt
-import one.mixin.android.extension.screenHeight
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.alert.components.cardBackground
 import one.mixin.android.util.SystemUIManager
+import one.mixin.android.widget.bottomSheetHeight
 import java.math.BigDecimal
 import kotlin.math.roundToInt
 
 @AndroidEntryPoint
 class LeverageBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
 
     companion object {
         const val TAG = "LeverageBottomSheetDialogFragment"
@@ -109,7 +112,7 @@ class LeverageBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment(
     }
 
     override fun getBottomSheetHeight(view: View): Int {
-        return requireContext().screenHeight() - view.getSafeAreaInsetsTop()
+        return requireContext().bottomSheetHeight() - view.getSafeAreaInsetsTop()
     }
 
     override fun showError(error: String) {
@@ -153,7 +156,7 @@ private fun LeverageContent(
     onApply: (Float) -> Unit,
 ) {
     val boundedMaxLeverage = maxLeverage.coerceAtLeast(1)
-    var tempLeverage by remember(currentLeverage, boundedMaxLeverage) {
+    var tempLeverage by rememberSaveable(currentLeverage, boundedMaxLeverage) {
         mutableIntStateOf(currentLeverage.roundToInt().coerceIn(1, boundedMaxLeverage))
     }
     val stepperEdgePadding = (LocalConfiguration.current.screenWidthDp.dp * 0.16f).coerceAtMost(60.dp)
@@ -162,10 +165,11 @@ private fun LeverageContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(20.dp)
+            .padding(vertical = 16.dp)
     ) {
         Text(
             text = stringResource(R.string.Leverage),
+            modifier = Modifier.padding(horizontal = 16.dp),
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
             color = MixinAppTheme.colors.textPrimary
@@ -176,6 +180,7 @@ private fun LeverageContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 10.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
                 .padding(16.dp)
@@ -274,7 +279,9 @@ private fun LeverageContent(
         Spacer(modifier = Modifier.height(48.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
@@ -355,7 +362,7 @@ private fun ProfitLossInfo(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp)
+                .padding(horizontal = 16.dp)
         ) {
             Text(
                 text = context.formatPerpsProfitPreview(
@@ -387,7 +394,7 @@ private fun ProfitLossInfo(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp)
+            .padding(horizontal = 16.dp)
     ) {
         Text(
             text = context.formatPerpsProfitPreview(

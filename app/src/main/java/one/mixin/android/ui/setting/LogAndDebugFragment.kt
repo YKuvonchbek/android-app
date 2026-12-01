@@ -16,12 +16,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.Constants
 import one.mixin.android.R
+import one.mixin.android.RxBus
 import one.mixin.android.databinding.FragmentLogDebugBinding
 import one.mixin.android.databinding.ViewCaptchaPreviewBottomBinding
 import one.mixin.android.db.DatabaseMonitor
 import one.mixin.android.db.property.PropertyHelper.deleteKeyValue
 import one.mixin.android.db.property.PropertyHelper.findValueByKey
 import one.mixin.android.db.property.PropertyHelper.updateKeyValue
+import one.mixin.android.event.BadgeEvent
 import one.mixin.android.extension.alertDialogBuilder
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.indeterminateProgressDialog
@@ -33,6 +35,7 @@ import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.RefreshWeb3TransactionsJob
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.ui.home.ExploreFragment.Companion.PREF_BOT_CLICKED_IDS
 import one.mixin.android.ui.home.reminder.RecoveryReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.reminder.ReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.reminder.VerifyMobileReminderBottomSheetDialogFragment
@@ -91,6 +94,9 @@ class LogAndDebugFragment : BaseFragment(R.layout.fragment_log_debug) {
                     BotSignAppBottomSheetDialogFragment.newInstance()
                         .show(parentFragmentManager, BotSignAppBottomSheetDialogFragment.TAG)
                 }
+                walletAccountVisibility.setOnClickListener {
+                    showWalletAccountVisibilityDialog()
+                }
 
                 diagnosis.setOnClickListener {
                     navTo(DiagnosisFragment.newInstance(), DiagnosisFragment.TAG)
@@ -127,16 +133,19 @@ class LogAndDebugFragment : BaseFragment(R.layout.fragment_log_debug) {
 
                 previewVerifyMobileReminder.setOnClickListener {
                     VerifyMobileReminderBottomSheetDialogFragment.allowDebugShowOnce(requireContext())
+                    Session.skipHomeReminderDelay()
                     toast(R.string.Verify_Mobile_Reminder_Will_Show_Once)
                 }
 
                 previewRecoveryReminder.setOnClickListener {
                     RecoveryReminderBottomSheetDialogFragment.allowDebugShowOnce(requireContext())
+                    Session.skipHomeReminderDelay()
                     toast(R.string.Recovery_Reminder_Will_Show_Once)
                 }
 
                 previewNewUpdateReminder.setOnClickListener {
                     ReminderBottomSheetDialogFragment.allowDebugShowOnce(requireContext())
+                    Session.skipHomeReminderDelay()
                     toast(R.string.New_Update_Reminder_Will_Show_Once)
                 }
 
@@ -147,6 +156,12 @@ class LogAndDebugFragment : BaseFragment(R.layout.fragment_log_debug) {
                 resetTpslGuide.setOnClickListener {
                     resetHiddenDebugSharedPreferences()
                     toast(R.string.Reset_TpSl_Guide)
+                }
+
+                resetMoreBadges.setOnClickListener {
+                    defaultSharedPreferences.edit().remove(PREF_BOT_CLICKED_IDS).apply()
+                    RxBus.publish(BadgeEvent(PREF_BOT_CLICKED_IDS))
+                    toast(R.string.Reset_More_Badges)
                 }
 
                 resetWalletHomeBanners.setOnClickListener {
@@ -226,6 +241,31 @@ class LogAndDebugFragment : BaseFragment(R.layout.fragment_log_debug) {
             .setTitle(R.string.Update_FCM_Token)
             .setMessage(message)
             .setPositiveButton(android.R.string.ok) { dialog, _ ->
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun showWalletAccountVisibilityDialog() {
+        val items = arrayOf(
+            getString(R.string.Cash_Account),
+            getString(R.string.Debug_Earn_Account),
+        )
+        val checkedItems = booleanArrayOf(
+            defaultSharedPreferences.getBoolean(Constants.Debug.SHOW_CASH_ACCOUNT, true),
+            defaultSharedPreferences.getBoolean(Constants.Debug.SHOW_EARN_ACCOUNT, true),
+        )
+        alertDialogBuilder()
+            .setTitle(R.string.Debug_Wallet_Account_Visibility)
+            .setMultiChoiceItems(items, checkedItems) { _, which, isChecked ->
+                val key = when (which) {
+                    0 -> Constants.Debug.SHOW_CASH_ACCOUNT
+                    1 -> Constants.Debug.SHOW_EARN_ACCOUNT
+                    else -> return@setMultiChoiceItems
+                }
+                defaultSharedPreferences.putBoolean(key, isChecked)
+            }
+            .setPositiveButton(R.string.Done) { dialog, _ ->
                 dialog.dismiss()
             }
             .show()
@@ -364,7 +404,7 @@ private fun hiddenDebugSharedPreferenceKeys(accountId: String?): List<String> =
             add("${TradeFragment.PREF_TRADE_SELECTED_TAB_PREFIX}$it")
             add("${Constants.Account.PREF_TRADE_LIMIT_ORDER_BADGE_DISMISSED}_$it")
             add("${Constants.Account.PREF_TRADE_PERPETUAL_BADGE_DISMISSED}_$it")
-            add("${Constants.Account.PREF_TRADE_PERPETUAL_ORDER_BADGE_DISMISSED}_$it")
+            add("${Constants.Account.PREF_TRADE_PRO_BADGE_DISMISSED}_$it")
         }
     }
 

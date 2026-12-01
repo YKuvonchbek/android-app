@@ -18,9 +18,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.ui.home.homeNavigationInset
+import one.mixin.android.ui.home.homeNavigationScroll
 import one.mixin.android.ui.wallet.home.components.BannerPager
 import one.mixin.android.ui.wallet.home.components.ImportSafetyFooter
 import one.mixin.android.ui.wallet.home.components.SupportCard
+import one.mixin.android.ui.wallet.home.components.WalletHomeAccountCards
 import one.mixin.android.ui.wallet.home.components.WalletHomeCard
 
 @Composable
@@ -33,7 +36,9 @@ fun WalletHomePage(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MixinAppTheme.colors.background)
-                .verticalScroll(rememberScrollState()),
+                .homeNavigationScroll()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = homeNavigationInset()),
         ) {
             Spacer(modifier = Modifier.height(10.dp))
             if (state.isLoading && state.cards.isEmpty()) {
@@ -56,6 +61,7 @@ fun WalletHomePage(
                 when (card) {
                     WalletHomeCardType.BANNER -> BannerPager(state, callbacks)
                     WalletHomeCardType.SUPPORT -> SupportCard(callbacks)
+                    WalletHomeCardType.ACCOUNTS -> WalletHomeAccountCards(state, callbacks)
                     else -> WalletHomeCard(card, state, callbacks)
                 }
                 if (index != state.cards.lastIndex || !state.showImportSafetyFooter) {
@@ -65,7 +71,7 @@ fun WalletHomePage(
             if (state.showImportSafetyFooter) {
                 Spacer(modifier = Modifier.height(36.dp))
                 ImportSafetyFooter(state.walletType)
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

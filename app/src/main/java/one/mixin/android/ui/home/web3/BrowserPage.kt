@@ -96,7 +96,7 @@ fun BrowserPage(
     isSpeedUp: Boolean,
     tipGas: TipGas?,
     solanaFee: BigDecimal?,
-    btcFee: BigDecimal?,
+    utxoFee: BigDecimal?,
     parsedTx: ParsedTx?,
     solanaTxSource: SolanaTxSource,
     asset: Token?,
@@ -116,14 +116,10 @@ fun BrowserPage(
     val viewModel = hiltViewModel<SessionRequestViewModel>()
     val context = LocalContext.current
     val commonWallet = stringResource(R.string.Common_Wallet)
-    var showWarning by remember { mutableStateOf(false) }
+    val showWarning = parsedTx?.code == ErrorHandler.SIMULATE_TRANSACTION_FAILED
     var walletName by remember { mutableStateOf<String?>(null) }
     var addressDisplayInfo by remember { mutableStateOf<Triple<String?, Int, Boolean?>?>(null) }
     var walletDisplayInfo by remember { mutableStateOf<Triple<String?, Int, Boolean?>?>(null) }
-
-    LaunchedEffect(parsedTx) {
-        showWarning = parsedTx?.code == ErrorHandler.SIMULATE_TRANSACTION_FAILED
-    }
 
     LaunchedEffect(Unit) {
         val wallet = viewModel.findWalletById(Web3Signer.currentWalletId)
@@ -335,12 +331,19 @@ fun BrowserPage(
                 }
                 val customFeeValue = feeAmount?.toBigDecimalOrNull()
                 val feePrice = feeToken?.priceUsd?.toBigDecimalOrNull() ?: asset.priceUSD()
-                val fee = customFeeValue ?: tipGas?.displayValue(transaction?.maxFeePerGas) ?: solanaFee?.stripTrailingZeros()?: btcFee?.stripTrailingZeros() ?: BigDecimal.ZERO
+                val fee = customFeeValue ?: tipGas?.displayValue(transaction?.maxFeePerGas) ?: solanaFee?.stripTrailingZeros()?: utxoFee?.stripTrailingZeros() ?: BigDecimal.ZERO
+                val isFeeLoading = step != WalletConnectBottomSheetDialogFragment.Step.Error && when {
+                    transaction != null -> tipGas == null
+                    chain == Chain.Solana && type == JsSignMessage.TYPE_RAW_TRANSACTION -> solanaFee == null
+                    else -> false
+                }
+                val isFeeReady = step != WalletConnectBottomSheetDialogFragment.Step.Error && !isFeeLoading
                 if (fee == BigDecimal.ZERO) {
                     FeeInfo(
                         amount = "$fee",
                         fee = fee.multiply(feePrice),
-                        isFree = isFeeWaived,
+                        isFree = isFeeWaived && isFeeReady,
+                        isLoading = isFeeLoading,
                         onFreeClick = onFreeClick,
                     )
                 } else {
@@ -348,7 +351,8 @@ fun BrowserPage(
                         amount = "$fee ${feeToken?.symbol ?: asset?.symbol ?: ""}",
                         fee = fee.multiply(feePrice),
                         gasPrice = tipGas?.displayGas(transaction?.maxFeePerGas)?.toPlainString(),
-                        isFree = isFeeWaived,
+                        isFree = isFeeWaived && isFeeReady,
+                        isLoading = isFeeLoading,
                         onFreeClick = onFreeClick,
                     )
                 }
@@ -418,7 +422,7 @@ fun BrowserPage(
                     ItemContent(title = stringResource(id = R.string.Wallet).uppercase(), subTitle = account)
                 })
                 Box(modifier = Modifier.height(20.dp))
-                ItemContent(title = stringResource(id = R.string.network).uppercase(), subTitle = chain.name)
+                ItemContent(title = stringResource(id = R.string.network).uppercase(), subTitle = token?.getChainDisplayName() ?: chain.name)
                 Box(modifier = Modifier.height(20.dp))
             }
             Box(modifier = Modifier.fillMaxWidth()) {

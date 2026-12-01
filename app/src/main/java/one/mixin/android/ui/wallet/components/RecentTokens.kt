@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -44,20 +45,28 @@ import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.db.web3.vo.isWeb3TransferSupported
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.priceFormat2
 import one.mixin.android.ui.search.SearchViewModel
 import one.mixin.android.vo.safe.TokenItem
 import java.math.BigDecimal
 
+internal fun isWeb3RecentTokenChain(chainId: String): Boolean = isWeb3TransferSupported(chainId)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RecentTokens(web3: Boolean = false, key: String, callback: (TokenItem) -> Unit) {
+internal fun RecentTokens(
+    web3: Boolean = false,
+    key: String,
+    horizontalPadding: Dp = 10.dp,
+    callback: (TokenItem) -> Unit,
+) {
     val context = LocalContext.current
     val viewModel = hiltViewModel<SearchViewModel>()
     val source by viewModel.recentTokenItems.collectAsState(initial = emptyList())
     val recentToken = if (web3) {
-        source.filter { it.chainId in listOf(Constants.ChainId.Solana, Constants.ChainId.ETHEREUM_CHAIN_ID, Constants.ChainId.Base, Constants.ChainId.Polygon, Constants.ChainId.BinanceSmartChain) }
+        source.filter { isWeb3RecentTokenChain(it.chainId) }
     } else {
         source
     }
@@ -73,7 +82,7 @@ fun RecentTokens(web3: Boolean = false, key: String, callback: (TokenItem) -> Un
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = horizontalPadding),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -95,7 +104,7 @@ fun RecentTokens(web3: Boolean = false, key: String, callback: (TokenItem) -> Un
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = horizontalPadding),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -117,7 +126,7 @@ fun RecentToken(recent: TokenItem, tokenItemClick: (TokenItem) -> Unit) {
         .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
     val configuration = LocalConfiguration.current
     val screenWidthDp = configuration.screenWidthDp
-    val itemWidth = ((screenWidthDp - 72) / 3).dp
+    val itemWidth = ((screenWidthDp - 52) / 3).dp
     Row(
         modifier = Modifier
             .widthIn(max = itemWidth)

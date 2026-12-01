@@ -3,10 +3,12 @@ package one.mixin.android.ui.wallet.home.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,15 +24,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import one.mixin.android.R
+import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.ui.home.web3.trade.perps.TopMoversCard
 import one.mixin.android.ui.landing.components.HighlightedTextWithClick
@@ -50,6 +52,10 @@ import one.mixin.android.ui.wallet.home.WalletHomeType
 import one.mixin.android.ui.wallet.home.Web3TokenRecycler
 import one.mixin.android.ui.wallet.home.Web3TransactionRecycler
 
+private val CashAccountTextStyle = TextStyle(
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+)
+
 @Composable
 internal fun WalletHomeCard(
     card: WalletHomeCardType,
@@ -66,13 +72,14 @@ internal fun WalletHomeCard(
 
     val contentPadding = when {
         card.hasSelfPaddedItems() -> Modifier
-        card == WalletHomeCardType.BALANCE -> Modifier.padding(top = 20.dp, bottom = 12.dp)
-        else -> Modifier.padding(20.dp)
+        card == WalletHomeCardType.BALANCE -> Modifier.padding(top = 16.dp, bottom = 12.dp)
+        card == WalletHomeCardType.CASH -> Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+        else -> Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
     }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 10.dp)
             .clip(RoundedCornerShape(8.dp))
             .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
             .then(
@@ -89,18 +96,22 @@ internal fun WalletHomeCard(
             WalletHomeCardType.BALANCE -> BalanceCard(
                 state,
                 callbacks,
-                contentHorizontalPadding = 20.dp,
+                contentHorizontalPadding = 16.dp,
             )
             WalletHomeCardType.BANNER -> Unit
             WalletHomeCardType.CASH -> CashAccountCard(
                 cashAccount = state.cashAccount,
-                callbacks = callbacks,
+                quoteColorReversed = state.quoteColorReversed,
             )
+            WalletHomeCardType.ACCOUNTS -> Unit
             WalletHomeCardType.POSITIONS -> SectionCard(
                 title = stringResource(R.string.positions_count, state.totalPositionCount),
                 showViewAll = WalletHomeSection.hasMore(state.totalPositionCount),
                 onClick = callbacks::onViewMorePositionsClicked,
                 contentUsesOwnPadding = true,
+                headerPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
+                viewAllTopPadding = 12.dp,
+                bottomSpacerHeight = 12.dp,
                 headerTrailing = {
                     PositionSummaryHeader(
                         summary = state.positionSummary,
@@ -110,12 +121,11 @@ internal fun WalletHomeCard(
                 PositionRecycler(
                     positions = state.positions.take(PREVIEW_LIMIT),
                     onClick = callbacks::onPositionClicked,
-                    compact = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
             WalletHomeCardType.TOP_MOVERS -> {
-                Column(modifier = Modifier.padding(vertical = 16.dp)) {
+                Column(modifier = Modifier.padding(bottom = 16.dp)) {
                     TopMoversCard(
                         markets = state.topMovers,
                         quoteColorReversed = state.quoteColorReversed,
@@ -149,6 +159,7 @@ internal fun WalletHomeCard(
                         if (state.walletType == WalletHomeType.PRIVACY) {
                             PrivacyTokenRecycler(
                                 tokens = privacyTokens.take(PREVIEW_LIMIT),
+                                earnAssetIds = state.earnAssetIds,
                                 onClick = callbacks::onTokenClicked,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -158,6 +169,37 @@ internal fun WalletHomeCard(
                                 onClick = callbacks::onTokenClicked,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                        }
+                    }
+                }
+            }
+            WalletHomeCardType.COLLECTIBLES -> SectionCard(
+                title = stringResource(R.string.Collectibles),
+                showViewAll = WalletHomeSection.hasMore(state.totalCollectibleCount),
+                onClick = callbacks::onViewMoreCollectiblesClicked,
+                contentUsesOwnPadding = true,
+                contentFlush = true,
+                showBottomSpacer = false,
+                headerPadding = PaddingValues(16.dp),
+            ) {
+                state.collectibles.take(PREVIEW_LIMIT).forEach { collectible ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .height(66.dp).padding(bottom = 16.dp)
+                            .clickable { callbacks.onCollectibleClicked(collectible.inscriptionHash) }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CoilImage(
+                            model = if (collectible.isText) collectible.iconURL else collectible.contentURL,
+                            placeholder = if (collectible.isText) R.drawable.ic_text_inscription else R.drawable.ic_default_inscription,
+                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(collectible.name, color = MixinAppTheme.colors.textPrimary, fontSize = 16.sp, lineHeight = 19.sp, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(4.dp))
+                            Text("#${collectible.sequence}", color = MixinAppTheme.colors.textAssist, fontSize = 14.sp, lineHeight = 17.sp, letterSpacing = 0.sp)
                         }
                     }
                 }
@@ -173,14 +215,15 @@ internal fun WalletHomeCard(
                         transactions = state.privacyTransactions.take(PREVIEW_LIMIT),
                         onClick = callbacks::onTransactionClicked,
                         onUserClick = callbacks::onTransactionUserClicked,
-                        contentHorizontalPadding = 20.dp,
+                        contentHorizontalPadding = 16.dp,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
                     Web3TransactionRecycler(
                         transactions = state.web3Transactions.take(PREVIEW_LIMIT),
                         onClick = callbacks::onTransactionClicked,
-                        contentHorizontalPadding = 20.dp,
+                        onTokenClick = callbacks::onTransactionTokenClicked,
+                        contentHorizontalPadding = 16.dp,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -194,7 +237,7 @@ internal fun WalletHomeCard(
 @Composable
 private fun CashAccountCard(
     cashAccount: WalletHomeCashAccount?,
-    callbacks: WalletHomeCallbacks,
+    quoteColorReversed: Boolean,
 ) {
     if (cashAccount == null) return
 
@@ -210,52 +253,32 @@ private fun CashAccountCard(
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.heightIn(min = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = stringResource(R.string.cash_balance),
-                    color = MixinAppTheme.colors.textPrimary,
-                    fontSize = 14.sp,
-                    lineHeight = 17.sp,
+                    color = MixinAppTheme.colors.textAssist,
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
                     fontWeight = FontWeight.W400,
+                    style = CashAccountTextStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                Icon(
-                    painter = painterResource(R.drawable.ic_arrow_gray_right),
-                    contentDescription = null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(16.dp).offset(x = 4.dp),
-                )
+                AccountArrow()
             }
             Spacer(modifier = Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(fontSize = 18.sp, fontWeight = FontWeight.W600)) {
-                            append(cashAccount.balanceAmountText)
-                        }
-                        append(" ")
-                        withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.W500)) {
-                            append("USD")
-                        }
-                    },
-                    color = MixinAppTheme.colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                WalletHomeAccountBalance(
+                    balanceAmountText = cashAccount.balanceAmountText,
                     modifier = Modifier.weight(1f),
                 )
                 cashAccount.apyText?.let { apyText ->
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(
+                    AccountApy(
                         text = stringResource(R.string.cash_account_apy, apyText),
-                        color = Color(0xFF5ECF72),
-                        fontSize = 14.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.W400,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        quoteColorReversed = quoteColorReversed,
                     )
                 }
             }
@@ -322,14 +345,14 @@ private fun BalanceCardGroup(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 10.dp),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-                .padding(20.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
         ) {
             BalanceCard(state, callbacks)
         }
@@ -358,5 +381,6 @@ private fun WalletHomeCardType.hasSelfPaddedItems(): Boolean =
     this == WalletHomeCardType.POSITIONS ||
         this == WalletHomeCardType.TOP_MOVERS ||
         this == WalletHomeCardType.TOKENS ||
+        this == WalletHomeCardType.COLLECTIBLES ||
         this == WalletHomeCardType.TRANSACTIONS ||
         this == WalletHomeCardType.REFERRAL

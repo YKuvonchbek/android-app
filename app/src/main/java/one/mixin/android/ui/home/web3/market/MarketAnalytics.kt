@@ -7,12 +7,14 @@ internal fun MarketTopTab.analyticsValue(): String =
         MarketTopTab.WATCHLIST -> AnalyticsTracker.MarketsTab.WATCHLIST
         MarketTopTab.CRYPTO -> AnalyticsTracker.MarketsTab.CRYPTO
         MarketTopTab.PERPETUAL -> AnalyticsTracker.MarketsTab.PERPETUAL
+        MarketTopTab.STOCK -> AnalyticsTracker.MarketsTab.STOCK
         MarketTopTab.INDICATOR -> AnalyticsTracker.MarketsTab.INDICATOR
     }
 
 internal fun MarketSubTab?.analyticsValue(): String =
     when (this) {
         MarketSubTab.TRENDING -> AnalyticsTracker.MarketsTab.TRENDING
+        MarketSubTab.STOCKS -> AnalyticsTracker.MarketsTab.STOCK
         MarketSubTab.TOP_GAINERS -> AnalyticsTracker.MarketsTab.TOP_GAINERS
         MarketSubTab.TOP_LOSERS -> AnalyticsTracker.MarketsTab.TOP_LOSERS
         MarketSubTab.ALL -> AnalyticsTracker.MarketsTab.ALL
@@ -54,4 +56,5 @@ internal fun MarketPageUiState.analyticsSortField(column: MarketSortColumn): Str
                 MarketPriceChangePeriod.TWENTY_FOUR_HOURS -> AnalyticsTracker.MarketsSortField.TWENTY_FOUR_HOURS
                 MarketPriceChangePeriod.SEVEN_DAYS -> AnalyticsTracker.MarketsSortField.SEVEN_DAYS
             }
+        MarketSortColumn.SCORE -> AnalyticsTracker.MarketsSortField.SCORE
     }

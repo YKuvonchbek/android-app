@@ -1,8 +1,10 @@
 package one.mixin.android.webrtc
 
 import android.annotation.SuppressLint
+import android.app.BackgroundServiceStartNotAllowedException
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.gson.JsonElement
@@ -65,6 +67,7 @@ class GroupCallService : CallService() {
     private val scheduledExecutors = Executors.newScheduledThreadPool(1)
     private val scheduledFutures = mutableMapOf<String, ScheduledFuture<*>>()
     private var reconnectingTimeoutFuture: ScheduledFuture<*>? = null
+    private var initialMuteHandled = false
 
     @Inject
     lateinit var chatWebSocket: ChatWebSocket
@@ -604,14 +607,14 @@ class GroupCallService : CallService() {
     override fun needInitWebRtc(action: String) = action != ACTION_CHECK_PEER
 
     override fun onConnected() {
-        val fromReconnecting = callState.reconnecting
         super.onConnected()
         callExecutor.execute {
             reconnectTimeoutCount = 0
             reconnectingTimeoutFuture?.cancel(true)
 
-            if (fromReconnecting) return@execute
+            if (initialMuteHandled) return@execute
             val cid = callState.conversationId ?: return@execute
+            initialMuteHandled = true
             val needMute = callState.needMuteWhenJoin(cid)
             if (needMute) {
                 muteAudio<GroupCallService>(this, true)
@@ -750,6 +753,7 @@ class GroupCallService : CallService() {
     override fun onCallDisconnected() {
         disposable?.dispose()
         reconnectTimeoutCount = 0
+        initialMuteHandled = false
     }
 
     override fun onDestroyed() {
@@ -1088,10 +1092,22 @@ fun receiveDecline(
 fun checkPeers(
     ctx: Context,
     conversationId: String,
-) =
-    startService<GroupCallService>(ctx, ACTION_CHECK_PEER) {
-        it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
+) {
+    try {
+        startService<GroupCallService>(ctx, ACTION_CHECK_PEER) {
+            it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
+        }
+    } catch (e: IllegalStateException) {
+        val backgroundStartDenied = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            e is BackgroundServiceStartNotAllowedException
+        } else {
+            val message = e.message.orEmpty()
+            message.startsWith("Not allowed to start service ") && message.contains(": app is in background")
+        }
+        if (!backgroundStartDenied) throw e
+        Timber.d("Skipping group peer check while background service starts are restricted")
     }
+}
 
 fun acceptInvite(ctx: Context) = startService<GroupCallService>(ctx, ACTION_KRAKEN_ACCEPT_INVITE) {}
 

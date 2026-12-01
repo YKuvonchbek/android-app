@@ -75,6 +75,7 @@ fun OrderDetailPage(
     orderId: String,
     onShare: (String, String, String) -> Unit,
     onTryAgain: (String?, String, String, String) -> Unit,
+    onTokenClick: (String?, String) -> Unit,
     pop: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -98,7 +99,7 @@ fun DetailItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -210,7 +211,7 @@ fun DetailItem(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
+                            .padding(horizontal = 10.dp)
                             .cardBackground(
                                 MixinAppTheme.colors.background,
                                 MixinAppTheme.colors.borderColor
@@ -271,7 +272,7 @@ fun DetailItem(
                                 }
                             )
                         }
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         val scope = rememberCoroutineScope()
                         when {
                             order.type == "limit" && (uiState == OrderState.PRICING || uiState == OrderState.CREATED || uiState == OrderState.QUOTING || uiState == OrderState.PENDING) -> {
@@ -279,7 +280,7 @@ fun DetailItem(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .wrapContentHeight()
-                                        .padding(horizontal = 20.dp)
+                                        .padding(horizontal = 16.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(MixinAppTheme.colors.backgroundWindow),
                                     verticalAlignment = Alignment.CenterVertically
@@ -343,7 +344,7 @@ fun DetailItem(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .wrapContentHeight()
-                                        .padding(horizontal = 20.dp)
+                                        .padding(horizontal = 16.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(MixinAppTheme.colors.backgroundWindow),
                                     verticalAlignment = Alignment.CenterVertically
@@ -385,7 +386,7 @@ fun DetailItem(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
+                            .padding(horizontal = 10.dp)
                             .wrapContentHeight()
                             .cardBackground(
                                 MixinAppTheme.colors.background,
@@ -398,7 +399,8 @@ fun DetailItem(
                             "-${order.payAmount} ${order.assetSymbol}",
                             MixinAppTheme.colors.walletRed,
                             order.assetIconUrl,
-                            order.payChainName ?: ""
+                            order.payChainName ?: "",
+                            onIconClick = { onTokenClick(currentWalletId, order.payAssetId) },
                         )
 
                         DetailItem(
@@ -406,7 +408,8 @@ fun DetailItem(
                             "+${if (uiState.isDone()) (order.filledReceiveAmount ?: order.receiveAmount ?: "0") else (order.expectedReceiveAmount ?: order.receiveAmount ?: "0")} ${order.receiveAssetSymbol}",
                             if (uiState.isCancel() || uiState.isPending()) MixinAppTheme.colors.textAssist else MixinAppTheme.colors.walletGreen,
                             order.receiveAssetIconUrl,
-                            order.receiveChainName ?: ""
+                            order.receiveChainName ?: "",
+                            onIconClick = { onTokenClick(currentWalletId, order.receiveAssetId) },
                         )
 
                         if (order.type == "limit") {
@@ -439,7 +442,7 @@ fun DetailItem(
                             val isPrivacyWallet = currentWalletId != null && currentWalletId == Session.getAccountId()
                             if (isPrivacyWallet) {
                                 ItemWalletContent(title = stringResource(id = R.string.Wallet).uppercase(), fontSize = 16.sp, padding = 0.dp)
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
                             } else {
                                 ItemContent(
                                     title = stringResource(id = R.string.Receivers).uppercase(),
@@ -448,7 +451,7 @@ fun DetailItem(
                                     isAddress = !toAddress.isNullOrBlank(),
                                     padding = 0.dp
                                 )
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
                             }
                             order.expiredAt?.let { exp ->
                                 DetailItem(
@@ -464,7 +467,7 @@ fun DetailItem(
                             val isPrivacyWallet = currentWalletId != null && currentWalletId == Session.getAccountId()
                             if (isPrivacyWallet) {
                                 ItemWalletContent(title = stringResource(id = R.string.Wallet).uppercase(), fontSize = 16.sp, padding = 0.dp)
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
                             } else {
                                 ItemContent(
                                     title = stringResource(id = R.string.Receivers).uppercase(),
@@ -473,7 +476,7 @@ fun DetailItem(
                                     isAddress = !toAddress.isNullOrBlank(),
                                     padding = 0.dp
                                 )
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
                             }
                             DetailItem(
                                 label = stringResource(R.string.Type).uppercase(),
@@ -510,7 +513,7 @@ fun DetailPriceItemLimit(orderItem: OrderItem) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -568,7 +571,7 @@ private fun DetailPriceItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -622,7 +625,7 @@ private fun DetailItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -668,6 +671,7 @@ private fun DetailItem(
     color: Color,
     icon: String?,
     chain: String,
+    onIconClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -686,7 +690,8 @@ private fun DetailItem(
                 modifier =
                     Modifier
                         .size(18.dp)
-                        .clip(CircleShape),
+                        .clip(CircleShape)
+                        .then(if (onIconClick == null) Modifier else Modifier.clickable(onClick = onIconClick)),
                 placeholder = R.drawable.ic_avatar_place_holder,
             )
             Spacer(modifier = Modifier.width(4.dp))

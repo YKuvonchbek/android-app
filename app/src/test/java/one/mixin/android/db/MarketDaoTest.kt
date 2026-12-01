@@ -1,18 +1,24 @@
 package one.mixin.android.db
 
 import android.content.Context
-import androidx.room.Room
+import androidx.room3.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import one.mixin.android.ui.home.web3.market.MarketDiffCallback
 import one.mixin.android.vo.market.Market
 import one.mixin.android.vo.market.MarketCapRank
 import one.mixin.android.vo.market.MarketCategoryRelation
 import one.mixin.android.vo.market.MarketFavored
+import one.mixin.android.vo.market.MarketItem
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
@@ -47,12 +53,36 @@ class MarketDaoTest {
     @Test
     fun rankedMarketsAreIncluded() =
         runBlocking {
-            database.marketDao().upsertSuspend(market("btc"))
+            val market = market("btc").copy(updatedAt = "2026-09-20T00:00:00Z")
+            database.marketDao().upsertSuspend(market)
             database.marketCapRankDao().insertSuspend(MarketCapRank("btc", "1", ""))
 
             val result = database.marketDao().observeAllMarkets().first()
 
             assertEquals(listOf("btc"), result.map { it.coinId })
+            assertEquals(market.updatedAt, result.single().updatedAt)
+            assertEquals(market.updatedAt, MarketItem.fromMarket(market).updatedAt)
+        }
+
+    @Test
+    fun refreshedMarketVersionEmitsChangedListContents() =
+        runBlocking {
+            val initial = market("btc").copy(updatedAt = "2026-09-20T00:00:00Z")
+            val dao = database.marketDao()
+            dao.upsertSuspend(initial)
+            database.marketCapRankDao().insertSuspend(MarketCapRank("btc", "1", ""))
+            val previous = dao.observeAllMarkets().first().single()
+            val refreshed = initial.copy(updatedAt = "2026-09-20T00:00:10Z")
+            val next =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    dao.observeAllMarkets().first { it.singleOrNull()?.updatedAt == refreshed.updatedAt }.single()
+                }
+
+            dao.upsertSuspend(refreshed)
+
+            val current = withTimeout(5_000) { next.await() }
+            assertEquals(refreshed.updatedAt, current.updatedAt)
+            assertFalse(MarketDiffCallback().areContentsTheSame(previous, current))
         }
 
     @Test
@@ -80,6 +110,23 @@ class MarketDaoTest {
             val result = database.marketDao().observeAllMarkets().first()
 
             assertEquals(true, result.single().isFavored)
+        }
+
+    @Test
+    fun favoriteMarketsOrderByNewestAddition() =
+        runBlocking {
+            val markets = listOf(market("old"), market("same-first"), market("same-second"), market("new"))
+            database.marketDao().upsertList(markets)
+            database.marketFavoredDao().insertSuspend(
+                MarketFavored("old", true, "2026-08-26T00:00:00Z"),
+                MarketFavored("same-first", true, "2026-08-26T01:00:00Z"),
+                MarketFavored("same-second", true, "2026-08-26T01:00:00Z"),
+                MarketFavored("new", true, "2026-08-26T02:00:00Z"),
+            )
+
+            val result = database.marketDao().observeFavoredMarkets().first()
+
+            assertEquals(listOf("new", "same-first", "same-second", "old"), result.map { it.coinId })
         }
 
     @Test
@@ -113,6 +160,26 @@ class MarketDaoTest {
             assertEquals(500, result.size)
             assertEquals("coin-1", result.first().coinId)
             assertEquals("coin-500", result.last().coinId)
+        }
+
+    @Test
+    fun categoryMarketsPreserveApiOrder() =
+        runBlocking {
+            val markets =
+                listOf(
+                    market("first", marketCapRank = "100"),
+                    market("second", marketCapRank = "1"),
+                    market("third", marketCapRank = "10"),
+                )
+            database.marketDao().upsertList(markets)
+            database.marketCategoryDao().replaceCategory(
+                category = 1,
+                coinIds = markets.map(Market::coinId),
+            )
+
+            val result = database.marketCategoryDao().observeMarketsByCategory(1).first()
+
+            assertEquals(markets.map(Market::coinId), result.map { it.coinId })
         }
 
     @Test

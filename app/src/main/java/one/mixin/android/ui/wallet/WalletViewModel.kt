@@ -12,6 +12,7 @@ import androidx.paging.cachedIn
 import androidx.paging.map
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +31,7 @@ import one.mixin.android.api.request.web3.WalletRequest
 import one.mixin.android.api.response.CashAccount
 import one.mixin.android.api.response.ExportRequest
 import one.mixin.android.api.response.RouteTickerResponse
+import one.mixin.android.api.response.EarnProduct
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.PinCipher
 import one.mixin.android.db.web3.vo.WalletItem
@@ -51,6 +53,7 @@ import one.mixin.android.repository.TokenRepository
 import one.mixin.android.repository.UserRepository
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.tip.TipBody
+import one.mixin.android.tip.wc.SortOrder
 import one.mixin.android.ui.home.web3.widget.MarketSort
 import one.mixin.android.ui.oldwallet.AssetRepository
 import one.mixin.android.util.SINGLE_DB_THREAD
@@ -62,7 +65,6 @@ import one.mixin.android.vo.market.MarketItem
 import one.mixin.android.vo.safe.Output
 import one.mixin.android.vo.safe.SafeSnapshot
 import one.mixin.android.vo.safe.TokenItem
-import one.mixin.android.vo.sumsub.ProfileResponse
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -87,8 +89,19 @@ internal constructor(
     private val _allWalletsFlow = MutableStateFlow<List<WalletItem>>(emptyList())
     val allWalletsFlow: StateFlow<List<WalletItem>> = _allWalletsFlow
 
+    private var loadAllWalletsJob: Job? = null
+    private var searchWalletsJob: Job? = null
+
+    fun loadAllWallets(excludeWalletId: String, chainId: String) {
+        loadAllWalletsJob?.cancel()
+        loadAllWalletsJob = viewModelScope.launch {
+            _allWalletsFlow.value = getWalletsExcluding(excludeWalletId, chainId, "")
+        }
+    }
+
     fun searchWallets(excludeWalletId: String, chainId: String, query: String) {
-        viewModelScope.launch {
+        searchWalletsJob?.cancel()
+        searchWalletsJob = viewModelScope.launch {
             val wallets = getWalletsExcluding(excludeWalletId, chainId, query)
             _walletsFlow.value = wallets
             // Update allWallets only when query is empty (no search)
@@ -111,6 +124,8 @@ internal constructor(
 
     fun walletHomeTokenSummary() = tokenRepository.walletHomeTokenSummary()
 
+    fun collectibles() = tokenRepository.collectibles(SortOrder.Recent)
+
     suspend fun cashAccount(): MixinResponse<CashAccount> =
         withContext(Dispatchers.IO) {
             cashRepository.account()
@@ -119,6 +134,11 @@ internal constructor(
     suspend fun cachedCashAccount(): CashAccount? =
         withContext(Dispatchers.IO) {
             cashRepository.cachedAccount()
+        }
+
+    suspend fun earnAccounts(): MixinResponse<List<EarnProduct>> =
+        withContext(Dispatchers.IO) {
+            cashRepository.earnAccounts()
         }
 
     suspend fun assetItemsNotHiddenRaw(): List<TokenItem> = withContext(Dispatchers.IO){
@@ -149,7 +169,7 @@ internal constructor(
         snapshotId: String,
     ) = tokenRepository.snapshotLocal(assetId, snapshotId)
 
-    fun assetItem(id: String): LiveData<TokenItem> = tokenRepository.assetItem(id)
+    fun assetItem(id: String): LiveData<TokenItem?> = tokenRepository.assetItem(id)
 
     suspend fun simpleAssetItem(id: String) = tokenRepository.simpleAssetItem(id)
 
@@ -344,8 +364,6 @@ internal constructor(
 
     suspend fun findSnapshot(snapshotId: String): SnapshotItem? =
         tokenRepository.findSnapshotById(snapshotId)
-
-    suspend fun profile(): MixinResponse<ProfileResponse> = tokenRepository.profile()
 
     suspend fun walletHomeBanners() = referralRepository.fetchWalletHomeBanners()
 

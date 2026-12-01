@@ -59,7 +59,7 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.booleanFromAttribute
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.isNightMode
-import one.mixin.android.extension.screenHeight
+import one.mixin.android.widget.bottomSheetHeight
 import one.mixin.android.extension.withArgs
 import one.mixin.android.tip.exception.TipNetworkException
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
@@ -72,6 +72,8 @@ import timber.log.Timber
 
 @AndroidEntryPoint
 class WalletConnectPayBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
     companion object {
         const val TAG = "WalletConnectPayBottomSheetDialogFragment"
         private const val ARGS_PAYMENT_LINK = "args_payment_link"
@@ -346,7 +348,7 @@ class WalletConnectPayBottomSheetDialogFragment : MixinComposeBottomSheetDialogF
     }
 
     override fun getBottomSheetHeight(view: View): Int =
-        requireContext().screenHeight() - view.getSafeAreaInsetsTop()
+        requireContext().bottomSheetHeight() - view.getSafeAreaInsetsTop()
 
     override fun showError(error: String) {}
 

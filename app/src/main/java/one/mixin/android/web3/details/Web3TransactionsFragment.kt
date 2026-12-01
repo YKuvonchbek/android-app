@@ -45,7 +45,7 @@ import one.mixin.android.extension.numberFormat
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.priceFormat
-import one.mixin.android.extension.screenHeight
+import one.mixin.android.extension.windowHeight
 import one.mixin.android.extension.setQuoteText
 import one.mixin.android.extension.statusBarHeight
 import one.mixin.android.extension.toast
@@ -199,10 +199,22 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                     }
                 }
                 transactionsRv.listener = this@Web3TransactionsFragment
+                transactionsRv.onTokenClick = { transaction ->
+                    val target = transaction.tokenNavigationTarget()
+                    if (target != null && target.assetId != token.assetId) {
+                        lifecycleScope.launch {
+                            openWeb3AssetTransactions(
+                                web3ViewModel = web3ViewModel,
+                                walletId = token.walletId,
+                                assetId = target.assetId,
+                            )
+                        }
+                    }
+                }
                 bottomCard.post {
                     bottomCard.isVisible = true
                     val remainingHeight =
-                        requireContext().screenHeight() - requireContext().statusBarHeight() - requireContext().navigationBarHeight() - titleView.height - topLl.height - marketRl.height - 70.dp
+                        requireContext().windowHeight() - requireContext().statusBarHeight() - requireContext().navigationBarHeight() - titleView.height - topLl.height - marketRl.height - 70.dp
                     bottomRl.updateLayoutParams {
                         height = remainingHeight
                     }
@@ -493,13 +505,14 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
             avatar.setOnClickListener(
                 object : DebugClickListener() {
                     override fun onDebugClick() {
-                        if (token.chainId != Constants.ChainId.BITCOIN_CHAIN_ID) return
+                        if (token.chainId !in Constants.Web3UtxoChainIds) return
                         val fromAddress: String = address ?: return
                         requireView().navigate(
                             R.id.action_web3_transactions_to_web3_btc_outputs,
                             Bundle().apply {
                                 putString(Web3BtcOutputsFragment.ARGS_WALLET_ID, token.walletId)
                                 putString(Web3BtcOutputsFragment.ARGS_ADDRESS, fromAddress)
+                                putString(Web3BtcOutputsFragment.ARGS_CHAIN_ID, token.chainId)
                             },
                         )
                     }
@@ -600,7 +613,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                 putParcelable(ARGS_TOKEN, token)
                 putParcelable(Web3TransactionFragment.ARGS_WALLET, wallet?.toWeb3Wallet())
             }
-            findNavController().navigate(
+            findNavController().navigateToWeb3Transaction(
                 R.id.action_web3_transactions_to_web3_transaction,
                 bundle
             )

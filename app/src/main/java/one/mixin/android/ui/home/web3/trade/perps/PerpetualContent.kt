@@ -2,7 +2,6 @@ package one.mixin.android.ui.home.web3.trade.perps
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,12 +55,12 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.putString
 import one.mixin.android.session.Session
+import one.mixin.android.ui.home.web3.market.sortedByVolumeDescending
 import one.mixin.android.ui.home.web3.widget.MarketSort
 import one.mixin.android.ui.wallet.alert.components.cardBackground
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.widget.components.MixinButton
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 private const val POSITION_REFRESH_INTERVAL_MS = 3_000L
 private const val CLOSED_POSITION_PREVIEW_LIMIT = 10
@@ -71,8 +70,8 @@ fun PerpetualContent(
     onShowTradingGuide: () -> Unit,
     onShowMarketList: (isLong: Boolean) -> Unit,
     onShowAllMarkets: (String?, MarketSort?) -> Unit,
-    onShowAllOpenPositions: () -> Unit,
-    onShowAllClosedPositions: () -> Unit,
+    onShowAllOpenPositions: (String) -> Unit,
+    onShowAllClosedPositions: (String) -> Unit,
     onOpenPositionClick: (PerpsPositionItem) -> Unit,
     onMarketItemClick: (PerpsMarket) -> Unit,
     onClosedPositionClick: (PerpsOrderItem) -> Unit,
@@ -103,19 +102,18 @@ fun PerpetualContent(
     var previousOpenPositionsCount by remember(walletId) { mutableStateOf<Int?>(null) }
     val openPositionsCount = openPositions.size
     val openPositionsPreview = openPositions.take(3)
-    val marketsPreview = markets.take(3)
+    val marketsPreview = remember(markets) {
+        markets.trendingPreview()
+    }
     val topMoversPreview = remember(markets) {
         markets.topMoversPreview()
     }
-    val sourceOrder = remember(markets) {
-        markets.withIndex().associate { it.value.marketId to it.index }
+    val stocksMarkets = remember(markets) {
+        markets.filter { it.isStocksCategory() }.sortedByVolumeDescending()
     }
-    val stocksMarkets = markets
-        .filter { it.isStocksCategory() }
-        .sortedBy { sourceOrder[it.marketId] ?: Int.MAX_VALUE }
-    val commoditiesMarkets = markets
-        .filter { it.isCommoditiesCategory() }
-        .sortedBy { sourceOrder[it.marketId] ?: Int.MAX_VALUE }
+    val commoditiesMarkets = remember(markets) {
+        markets.filter { it.isCommoditiesCategory() }.sortedByVolumeDescending()
+    }
     val stocksMarketsPreview = stocksMarkets.take(3)
     val commoditiesMarketsPreview = commoditiesMarkets.take(3)
     val closedPositionsPreview = closedPositions.take(3)
@@ -125,7 +123,12 @@ fun PerpetualContent(
     val totalPnlAmount = BigDecimal.valueOf(totalPnl)
     val totalPositionValueFiatText = formatPerpsUsdDecimal(totalMargin)
     val totalPnlFiatText = formatPerpsSignedUsdDecimal(totalPnlAmount)
-    val totalPnlPercent = calculatePnlPercent(totalMargin, totalPnlAmount)
+    val totalPnlPercent = calculateTotalPnlPercent(
+        positionCount = openPositionsCount,
+        singlePositionRoe = openPositions.singleOrNull()?.roe,
+        totalPnl = totalPnlAmount,
+        totalMargin = totalMargin,
+    )
 
     LaunchedEffect(Unit) {
         viewModel.loadMarkets(
@@ -180,9 +183,9 @@ fun PerpetualContent(
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 10.dp)
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             if (openPositionsCount > 0) {
                 Column(
@@ -257,7 +260,7 @@ fun PerpetualContent(
                     }
                 }
             } else {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Column(
                     modifier =
@@ -265,14 +268,13 @@ fun PerpetualContent(
                             .fillMaxWidth()
                             .wrapContentHeight()
                             .clip(RoundedCornerShape(8.dp))
-                            .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
-                            .padding(vertical = 16.dp),
+                            .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(onClick = onShowAllOpenPositions)
-                            .padding(horizontal = 16.dp),
+                            .clickable { onShowAllOpenPositions(AnalyticsTracker.PerpsSource.PERPS_HOME_CARD_ARROW) }
+                            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -288,8 +290,7 @@ fun PerpetualContent(
                             modifier = Modifier.size(16.dp).offset(x = 4.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    openPositionsPreview.forEachIndexed { index, position ->
+                    openPositionsPreview.forEach { position ->
                         OpenPositionItem(
                             position = position,
                             onClick = {
@@ -301,27 +302,25 @@ fun PerpetualContent(
                                 }
                             }
                         )
-                        if (index != openPositionsPreview.lastIndex) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                        }
                     }
 
                     if (openPositionsCount > openPositionsPreview.size) {
+                        ViewAllAction(onClick = { onShowAllOpenPositions(AnalyticsTracker.PerpsSource.PERPS_HOME_CARD_MORE) })
+                    } else {
                         Spacer(modifier = Modifier.height(12.dp))
-                        ViewAllAction(onClick = onShowAllOpenPositions)
                     }
                 }
             }
 
             if (topMoversPreview.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .wrapContentHeight()
                         .clip(RoundedCornerShape(8.dp))
                         .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
-                        .padding(vertical = 16.dp)
+                        .padding(bottom = 16.dp)
                 ) {
                     TopMoversCard(
                         markets = topMoversPreview,
@@ -332,15 +331,14 @@ fun PerpetualContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Column(
                 Modifier
                     .fillMaxWidth()
                     .wrapContentHeight()
                     .clip(RoundedCornerShape(8.dp))
-                    .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
-                    .padding(vertical = 16.dp)
+                    .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor),
             ) {
                 if (marketsPreview.isNotEmpty()) {
                     MarketPreviewSection(
@@ -348,8 +346,8 @@ fun PerpetualContent(
                         markets = marketsPreview,
                         totalCount = markets.size,
                         quoteColorReversed = quoteColorReversed,
-                        onTitleClick = { onShowAllMarkets(null, null) },
-                        onViewAllClick = { onShowAllMarkets(null, null) },
+                        onTitleClick = { onShowAllMarkets(null, MarketSort.RANK_DESCENDING) },
+                        onViewAllClick = { onShowAllMarkets(null, MarketSort.RANK_DESCENDING) },
                         onMarketItemClick = onMarketItemClick,
                     )
                 } else if (isLoading) {
@@ -382,14 +380,13 @@ fun PerpetualContent(
             }
 
             if (stocksMarketsPreview.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .wrapContentHeight()
                         .clip(RoundedCornerShape(8.dp))
-                        .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
-                        .padding(vertical = 16.dp)
+                        .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor),
                 ) {
                     MarketPreviewSection(
                         title = stringResource(R.string.perps_category_stocks),
@@ -408,14 +405,13 @@ fun PerpetualContent(
             }
 
             if (commoditiesMarketsPreview.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .wrapContentHeight()
                         .clip(RoundedCornerShape(8.dp))
-                        .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
-                        .padding(vertical = 16.dp)
+                        .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor),
                 ) {
                     MarketPreviewSection(
                         title = stringResource(R.string.perps_category_commodities),
@@ -433,7 +429,7 @@ fun PerpetualContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Closed position Section
             Column(
@@ -441,14 +437,13 @@ fun PerpetualContent(
                     .fillMaxWidth()
                     .wrapContentHeight()
                     .clip(RoundedCornerShape(8.dp))
-                    .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
-                    .padding(vertical = 16.dp)
+                    .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onShowAllClosedPositions)
-                        .padding(horizontal = 16.dp),
+                        .clickable { onShowAllClosedPositions(AnalyticsTracker.PerpsSource.PERPS_HOME_CARD_ARROW) }
+                        .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -464,7 +459,6 @@ fun PerpetualContent(
                         modifier = Modifier.size(16.dp).offset(x = 4.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
 
                 if (closedPositions.isEmpty()) {
                     Spacer(modifier = Modifier.height(16.dp))
@@ -485,9 +479,10 @@ fun PerpetualContent(
                             color = MixinAppTheme.colors.textAssist,
                         )
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
                 } else {
                     var previousDate: String? = null
-                    closedPositionsPreview.forEach { order ->
+                    closedPositionsPreview.forEachIndexed { index, order ->
                         val date = order.createdAtDateLabel(context)
                         if (date != previousDate) {
                             PerpsActivityDateHeader(
@@ -507,18 +502,22 @@ fun PerpetualContent(
                                 onClick = { onClosedPositionClick(order) },
                             )
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
+                        if (index != closedPositionsPreview.lastIndex) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
                         previousDate = date
                     }
 
                     if (closedPositions.size > closedPositionsPreview.size) {
-                        ViewAllAction(onClick = onShowAllClosedPositions)
+                        ViewAllAction(onClick = { onShowAllClosedPositions(AnalyticsTracker.PerpsSource.PERPS_HOME_CARD_MORE) })
+                    } else {
+                        Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
             }
 
             if (openPositionsCount > 0) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Column(
                     modifier = Modifier
@@ -561,7 +560,7 @@ fun PerpetualContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             MixinButton(
@@ -591,7 +590,6 @@ fun PerpetualContent(
                 shape = RoundedCornerShape(24.dp),
                 backgroundColor = fallingColor,
                 contentColor = Color.White,
-                enabled = markets.isNotEmpty(),
             ) {
                 Text(
                     fontSize = 16.sp,
@@ -616,7 +614,7 @@ private fun MarketPreviewSection(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onTitleClick() }
-            .padding(horizontal = 16.dp),
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -632,7 +630,6 @@ private fun MarketPreviewSection(
             modifier = Modifier.size(16.dp).offset(x = 4.dp),
         )
     }
-    Spacer(modifier = Modifier.height(12.dp))
 
     markets.forEachIndexed { index, market ->
         PerpsMarketItem(
@@ -641,13 +638,14 @@ private fun MarketPreviewSection(
             onClick = { onMarketItemClick(market) }
         )
         if (index != markets.lastIndex) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 
     if (totalCount > markets.size) {
-        Spacer(modifier = Modifier.height(12.dp))
         ViewAllAction(onClick = onViewAllClick)
+    } else {
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
@@ -659,26 +657,13 @@ private fun PerpsMarket.isCommoditiesCategory(): Boolean {
     return category.equals("commodity", ignoreCase = true) || category.equals("commodities", ignoreCase = true)
 }
 
-private fun calculatePnlPercent(
-    margin: BigDecimal,
-    pnl: BigDecimal,
-): Double {
-    if (margin <= BigDecimal.ZERO) {
-        return 0.0
-    }
-    return pnl
-        .divide(margin, 8, RoundingMode.HALF_UP)
-        .multiply(BigDecimal(100))
-        .toDouble()
-}
-
 @Composable
 private fun ViewAllAction(onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {

@@ -28,6 +28,7 @@ import one.mixin.android.db.web3.vo.Web3TokenFeeItem
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.buildTransaction
 import one.mixin.android.db.web3.vo.getChainFromName
+import one.mixin.android.db.web3.vo.isTransferSupported
 import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.isNightMode
@@ -40,6 +41,8 @@ import one.mixin.android.ui.wallet.transfer.TransferWeb3BalanceErrorBottomSheetD
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.util.viewBinding
+import one.mixin.android.widget.AdaptiveBottomSheetDialog
+import one.mixin.android.widget.isExpandedSheetScreen
 import one.mixin.android.web3.Rpc
 import one.mixin.android.web3.SOLANA_RENT_EXEMPTION
 import one.mixin.android.web3.SOLANA_TOKEN_ACCOUNT_RENT_EXEMPTION
@@ -149,6 +152,23 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
 
     private lateinit var contentView: View
 
+    override fun dismiss() {
+        val adaptiveDialog = dialog as? AdaptiveBottomSheetDialog
+        if (adaptiveDialog?.isCentered == true) adaptiveDialog.dismiss() else super.dismiss()
+    }
+
+    override fun dismissAllowingStateLoss() {
+        val adaptiveDialog = dialog as? AdaptiveBottomSheetDialog
+        if (adaptiveDialog?.isCentered == true) adaptiveDialog.dismiss() else super.dismissAllowingStateLoss()
+    }
+
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
+        if (requireContext().isExpandedSheetScreen()) {
+            AdaptiveBottomSheetDialog(requireContext(), theme, centerOnExpandedScreen = true)
+        } else {
+            super.onCreateDialog(savedInstanceState)
+        }
+
     @Inject
     lateinit var rpc: Rpc
 
@@ -173,10 +193,18 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
         }
         binding.linkLoadingInfo.text = ""
         lifecycleScope.launch {
+            if (token?.isTransferSupported() == false) {
+                showError(getString(R.string.Not_support))
+                return@launch
+            }
             if (swapResult != null) {
                 val web3TokenItem = viewModel.web3TokenItemById(Web3Signer.currentWalletId, fromToken.assetId)
                 val chainTokenItem = viewModel.web3TokenItemById(Web3Signer.currentWalletId, fromToken.chain.chainId)
                 if (web3TokenItem != null) {
+                    if (!web3TokenItem.isTransferSupported()) {
+                        showError(getString(R.string.Not_support))
+                        return@launch
+                    }
                     val fromAddress = if (web3TokenItem.chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
                         Web3Signer.solanaAddress
                     } else {
@@ -243,12 +271,12 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
     }
     private val toAddress: String? by lazy { requireArguments().getString(ARGS_TO_ADDRESS) }
     private val currentChain by lazy {
-        token?.getChainFromName() ?: Web3Signer.currentChain
+        token?.getChainFromName() ?: signMessage.transactionChain ?: Web3Signer.currentChain
     }
 
     private val viewModel by viewModels<BrowserWalletBottomSheetViewModel>()
 
-    private fun showBrowserWalletBottomSheet() {
+    private fun showBrowserWalletBottomSheet(tipGas: TipGas? = null) {
         if (!isAdded) return
         if (swapResult != null) {
             SwapTransferBottomSheetDialogFragment.newInstance(swapResult!!, fromToken, toToken)
@@ -263,13 +291,14 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 .show(requireActivity().supportFragmentManager, SwapTransferBottomSheetDialogFragment.TAG)
         } else {
             val fragment = BrowserWalletBottomSheetDialogFragment.newInstance(
-                signMessage,
-                url,
-                title,
-                amount,
-                token,
-                chainToken,
-                toAddress
+                jsSignMessage = signMessage,
+                url = url,
+                title = title,
+                amount = amount,
+                token = token,
+                chainToken = chainToken,
+                toAddress = toAddress,
+                tipGas = tipGas,
             )
             onDismiss?.let { it ->
                 fragment.setOnDismiss(it)
@@ -372,7 +401,7 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 }
             } else {
                 Timber.e("Sufficient gas for chain: ${chain.chainId}, gas: ${tipGas.maxFeePerGas} ${tipGas.gasLimit}")
-                showBrowserWalletBottomSheet()
+                showBrowserWalletBottomSheet(tipGas)
             }
         } catch (e: Exception) {
             showError(ErrorHandler.getErrorMessage(e))
@@ -430,7 +459,7 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
             feeToken = feeToken,
             feeAmount = fee,
             recipientAccountState = recipientState,
-            allowZeroBalance = false,
+            allowZeroBalance = transferToken.isNativeSolAsset(),
             includeAtaCreationReserve = !transferToken.isNativeSolAsset(),
         )
 

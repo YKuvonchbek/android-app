@@ -77,11 +77,12 @@ private fun WalletCategoryTabRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         itemsIndexed(
             items = tabs,
-            key = { index: Int, tab: WalletCategoryTab -> "${tab.category ?: "all"}-$index" }
+            key = { index: Int, tab: WalletCategoryTab -> "${tab.category ?: "all"}-$index" },
+            contentType = { _, _ -> "category_tab" },
         ) { index: Int, tab: WalletCategoryTab ->
             OutlinedTab(
                 text = stringResource(tab.textResId),

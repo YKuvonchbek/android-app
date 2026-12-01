@@ -1,5 +1,6 @@
 package one.mixin.android.ui.home.web3.market
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -22,10 +23,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -40,6 +37,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,10 +57,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import one.mixin.android.R
+import one.mixin.android.api.response.WalletHomeBanner
+import one.mixin.android.api.response.WalletHomeBannerAction
+import one.mixin.android.ui.wallet.home.components.BannerPager
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.numberFormatCompact
-import one.mixin.android.extension.priceFormat
+import one.mixin.android.ui.home.homeNavigationInset
+import one.mixin.android.ui.home.homeNavigationScroll
 import one.mixin.android.ui.wallet.components.AssetDistribution
 import one.mixin.android.ui.wallet.components.MultiColorProgressBar
 import one.mixin.android.widget.components.MixinButton
@@ -88,6 +90,9 @@ fun MarketPage(
     onFavorite: (MarketListEntry, (Boolean) -> Unit) -> Unit,
     onAddRecommendations: (List<MarketListEntry>) -> Unit,
     onEntryClick: (MarketListEntry) -> Unit,
+    onBannerClick: (WalletHomeBanner) -> Unit,
+    onBannerActionClick: (WalletHomeBanner, WalletHomeBannerAction) -> Unit,
+    onBannerClose: (WalletHomeBanner) -> Unit,
 ) {
     Column(
         modifier =
@@ -104,35 +109,49 @@ fun MarketPage(
             selected = state.selectedTopTab,
             onSelect = onSelectTopTab,
         )
-        Spacer(modifier = Modifier.height(16.dp))
-        if (state.selectedTopTab != MarketTopTab.INDICATOR) {
-            SubTabs(
-                topTab = state.selectedTopTab,
-                selected = state.selectedSubTab,
-                onSelect = onSelectSubTab,
-            )
-            if (!state.isShowingRecommendations && state.entries.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                MarketListHeader(
-                    period = state.effectivePriceChangePeriod,
-                    showMarketCap = state.showsMarketCapColumn,
-                    sortState = state.sortState,
-                    onSort = onSort,
-                    onShowDisplaySettings = onShowDisplaySettings,
+        MarketContent(
+            state = state,
+            onFavorite = onFavorite,
+            onAddRecommendations = onAddRecommendations,
+            onEntryClick = onEntryClick,
+            header = {
+                if (state.banners.isNotEmpty() || state.selectedTopTab == MarketTopTab.INDICATOR) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                if (state.banners.isNotEmpty()) {
+                    key(state.selectedTopTab) {
+                        BannerPager(
+                            banners = state.banners,
+                            onBannerClick = onBannerClick,
+                            onActionClick = onBannerActionClick,
+                            onBannerClose = onBannerClose,
+                            bordered = true,
+                            horizontalPadding = 10.dp,
+                        )
+                    }
+                    if (state.selectedTopTab == MarketTopTab.INDICATOR) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                }
+            },
+        ) {
+            if (state.selectedTopTab != MarketTopTab.INDICATOR) {
+                SubTabs(
+                    topTab = state.selectedTopTab,
+                    selected = state.selectedSubTab,
+                    onSelect = onSelectSubTab,
                 )
+                if (!state.isShowingRecommendations && state.entries.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    MarketListHeader(
+                        period = state.effectivePriceChangePeriod,
+                        showMarketCap = state.showsMarketCapColumn,
+                        sortState = state.sortState,
+                        onSort = onSort,
+                        onShowDisplaySettings = onShowDisplaySettings,
+                    )
+                }
             }
-            MarketList(
-                state = state,
-                onFavorite = onFavorite,
-                onAddRecommendations = onAddRecommendations,
-                onEntryClick = onEntryClick,
-            )
-        } else {
-            IndicatorPage(
-                indicator = state.indicator,
-                quoteColorReversed = state.displaySettings.quoteColorReversed,
-                isLoading = state.isLoading,
-            )
         }
     }
 
@@ -189,12 +208,13 @@ private fun TopTabs(
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(
             items = tabs,
             key = { it.name },
+            contentType = { "top_tab" },
         ) { tab ->
             MarketChip(
                 text = topTabLabel(tab),
@@ -219,13 +239,14 @@ private fun SubTabs(
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 6.dp, end = 20.dp),
+        contentPadding = PaddingValues(start = if (topTab == MarketTopTab.STOCK) 10.dp else 6.dp, end = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items(
             items = tabs,
             key = { it.name },
+            contentType = { if (it == MarketSubTab.FAVORITE) "favorite_tab" else "text_tab" },
         ) { tab ->
             if (tab == MarketSubTab.FAVORITE) {
                 Box(
@@ -363,64 +384,96 @@ private fun MarketListHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MarketList(
+private fun MarketContent(
     state: MarketPageUiState,
     onFavorite: (MarketListEntry, (Boolean) -> Unit) -> Unit,
     onAddRecommendations: (List<MarketListEntry>) -> Unit,
     onEntryClick: (MarketListEntry) -> Unit,
+    header: @Composable () -> Unit,
+    filters: @Composable () -> Unit,
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(state.selectedTopTab, state.selectedSubTab, state.sortState) {
         listState.scrollToItem(0)
     }
-    when {
-        state.showsMarketLoading -> {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(color = MixinAppTheme.colors.accent)
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().homeNavigationScroll(),
+        contentPadding = PaddingValues(bottom = homeNavigationInset()),
+    ) {
+        item(key = "header", contentType = "header") {
+            Column { header() }
+        }
+        if (state.selectedTopTab != MarketTopTab.INDICATOR) {
+            stickyHeader(key = "filters", contentType = "filters") {
+                Column(modifier = Modifier.fillMaxWidth().background(MixinAppTheme.colors.background).padding(top = 16.dp)) {
+                    filters()
+                }
             }
         }
-
-        state.isShowingRecommendations -> {
-            MarketRecommendations(
-                entries = state.entries,
-                isAdding = state.isAddingRecommendations,
-                quoteColorReversed = state.displaySettings.quoteColorReversed,
-                onAdd = onAddRecommendations,
-            )
-        }
-
-        state.entries.isEmpty() && state.hasLoadedLocalData -> {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text =
-                        stringResource(
-                            when {
-                                state.hasError -> R.string.Network_error
-                                state.selectedTopTab == MarketTopTab.WATCHLIST -> R.string.watchlist_empty
-                                else -> R.string.No_Markets
-                            },
-                        ),
-                    color = MixinAppTheme.colors.textAssist,
-                    fontSize = 14.sp,
-                )
+        when {
+            state.selectedTopTab == MarketTopTab.INDICATOR -> {
+                item(key = "indicator", contentType = "indicator") {
+                    IndicatorPage(
+                        indicator = state.indicator,
+                        quoteColorReversed = state.displaySettings.quoteColorReversed,
+                        isLoading = state.isLoading,
+                        emptyModifier = Modifier.fillParentMaxHeight(),
+                    )
+                }
             }
-        }
 
-        else -> {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-            ) {
+            state.showsMarketLoading -> {
+                item(key = "loading", contentType = "loading") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().fillParentMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = MixinAppTheme.colors.accent)
+                    }
+                }
+            }
+
+            state.isShowingRecommendations -> {
+                item(key = "recommendations", contentType = "recommendations") {
+                    MarketRecommendations(
+                        entries = state.entries,
+                        isAdding = state.isAddingRecommendations,
+                        quoteColorReversed = state.displaySettings.quoteColorReversed,
+                        onAdd = onAddRecommendations,
+                    )
+                }
+            }
+
+            state.entries.isEmpty() && state.hasLoadedLocalData -> {
+                item(key = "empty", contentType = "empty") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().fillParentMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text =
+                                stringResource(
+                                    when {
+                                        state.hasError -> R.string.Network_error
+                                        state.selectedTopTab == MarketTopTab.WATCHLIST -> R.string.watchlist_empty
+                                        else -> R.string.No_Markets
+                                    },
+                                ),
+                            color = MixinAppTheme.colors.textAssist,
+                            fontSize = 14.sp,
+                        )
+                    }
+                }
+            }
+
+            else -> {
                 items(
                     items = state.entries,
                     key = MarketListEntry::stableId,
+                    contentType = { if (it is MarketListEntry.Spot) "spot_market_row" else "perps_market_row" },
                 ) { entry ->
                     MarketRow(
                         entry = entry,
@@ -445,59 +498,63 @@ private fun MarketRecommendations(
     val recommendations = entries.take(8)
     val recommendationIds = recommendations.map(MarketListEntry::stableId)
     var selectedIds by remember(recommendationIds) { mutableStateOf(recommendationIds.toSet()) }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        gridItems(
-            items = recommendations,
-            key = MarketListEntry::stableId,
-        ) { entry ->
-            val selected = entry.stableId in selectedIds
-            MarketRecommendationCard(
-                entry = entry,
-                selected = selected,
-                quoteColorReversed = quoteColorReversed,
-                perpetualBadgeStyle = PerpetualMarketBadgeStyle.PERPETUAL,
-                onSelect = {
-                    selectedIds =
-                        if (selected) {
-                            selectedIds - entry.stableId
-                        } else {
-                            selectedIds + entry.stableId
+        recommendations.chunked(2).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                row.forEach { entry ->
+                    key(entry.stableId) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            val selected = entry.stableId in selectedIds
+                            MarketRecommendationCard(
+                                entry = entry,
+                                selected = selected,
+                                quoteColorReversed = quoteColorReversed,
+                                perpetualBadgeStyle = PerpetualMarketBadgeStyle.LEVERAGE,
+                                onSelect = {
+                                    selectedIds =
+                                        if (selected) {
+                                            selectedIds - entry.stableId
+                                        } else {
+                                            selectedIds + entry.stableId
+                                        }
+                                },
+                            )
                         }
-                },
-            )
+                    }
+                }
+                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
         }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Box(
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            MixinButton(
+                onClick = { onAdd(recommendations.filter { it.stableId in selectedIds }) },
+                backgroundColor = MixinAppTheme.colors.accent,
+                contentColor = Color.White,
+                enabled = selectedIds.isNotEmpty() && !isAdding,
+                disabledBackgroundColor = MixinAppTheme.colors.backgroundGray,
+                disabledContentColor = MixinAppTheme.colors.textAssist,
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .padding(top = 20.dp),
-                contentAlignment = Alignment.Center,
+                        .wrapContentWidth()
+                        .height(42.dp),
             ) {
-                MixinButton(
-                    onClick = { onAdd(recommendations.filter { it.stableId in selectedIds }) },
-                    backgroundColor = MixinAppTheme.colors.accent,
-                    contentColor = Color.White,
-                    enabled = selectedIds.isNotEmpty() && !isAdding,
-                    disabledBackgroundColor = MixinAppTheme.colors.backgroundGray,
-                    disabledContentColor = MixinAppTheme.colors.textAssist,
-                    modifier =
-                        Modifier
-                            .wrapContentWidth()
-                            .height(42.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.Add_to_Watchlist),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.W400,
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.Add_to_Watchlist),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.W400,
+                )
             }
         }
     }
@@ -531,7 +588,7 @@ private fun MarketRow(
                 market = entry.market,
                 isFavored = entry.isFavored,
                 quoteColorReversed = settings.quoteColorReversed,
-                badgeStyle = PerpetualMarketBadgeStyle.PERPETUAL,
+                badgeStyle = PerpetualMarketBadgeStyle.LEVERAGE,
                 onFavorite = onFavorite,
                 onClick = onClick,
             )
@@ -569,7 +626,7 @@ private fun RowScope.SpotMarketRowContent(
             )
         }
     val priceText = remember(market.currentPrice, fiatSymbol, fiatRate) {
-        formatSpotPrice(market.currentPrice, fiatSymbol, fiatRate)
+        formatMarketListPrice(market.currentPrice, fiatSymbol, fiatRate)
     }
     MarketIcon(url = market.iconUrl, size = 38.dp)
     Spacer(modifier = Modifier.width(10.dp))
@@ -618,6 +675,7 @@ private fun RowScope.SpotMarketRowContent(
         change = change,
         sparkline = market.sparkline(settings.priceChangePeriod),
         quoteColorReversed = settings.quoteColorReversed,
+        sparklineCacheKey = marketSparklineCacheKey(market.coinId, settings.priceChangePeriod, market.updatedAt),
         modifier = Modifier.width(MarketChangeColumnWidth),
     )
 }
@@ -627,11 +685,12 @@ private fun IndicatorPage(
     indicator: GlobalMarket?,
     quoteColorReversed: Boolean,
     isLoading: Boolean,
+    emptyModifier: Modifier,
 ) {
     when {
         indicator == null && isLoading -> {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = emptyModifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(color = MixinAppTheme.colors.accent)
@@ -640,7 +699,7 @@ private fun IndicatorPage(
 
         indicator == null -> {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = emptyModifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -655,8 +714,8 @@ private fun IndicatorPage(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MarketOverviewCard(
                     indicator = indicator,
@@ -677,16 +736,13 @@ private fun MarketOverviewCard(
         shape = RoundedCornerShape(8.dp),
         color = MixinAppTheme.colors.background,
         border = androidx.compose.foundation.BorderStroke(1.dp, MixinAppTheme.colors.borderPrimary),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(126.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier =
                 Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
         ) {
             IndicatorMetric(
                 title = stringResource(R.string.Global_Market_Cap),
@@ -720,9 +776,9 @@ private fun IndicatorMetric(
         if (change == null) {
             MixinAppTheme.colors.textAssist
         } else if (change >= BigDecimal.ZERO) {
-            if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
+            if (quoteColorReversed) MixinAppTheme.colors.marketRed else MixinAppTheme.colors.marketGreen
         } else {
-            if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
+            if (quoteColorReversed) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         }
     Column(
         modifier = modifier,
@@ -762,16 +818,13 @@ private fun BitcoinDominanceCard(indicator: GlobalMarket) {
         shape = RoundedCornerShape(8.dp),
         color = MixinAppTheme.colors.background,
         border = androidx.compose.foundation.BorderStroke(1.dp, MixinAppTheme.colors.borderPrimary),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(150.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier =
                 Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
         ) {
             Text(
                 text = stringResource(R.string.Bitcoin_Dominance),
@@ -1056,6 +1109,7 @@ private fun topTabLabel(tab: MarketTopTab): String =
             MarketTopTab.WATCHLIST -> R.string.Watchlist
             MarketTopTab.CRYPTO -> R.string.Crypto
             MarketTopTab.PERPETUAL -> R.string.Perpetual
+            MarketTopTab.STOCK -> R.string.market_stock
             MarketTopTab.INDICATOR -> R.string.Indicator
         },
     )
@@ -1066,6 +1120,7 @@ private fun subTabLabel(tab: MarketSubTab): String =
         when (tab) {
             MarketSubTab.FAVORITE -> R.string.Watchlist
             MarketSubTab.TRENDING -> R.string.Trending
+            MarketSubTab.STOCKS -> R.string.Stocks
             MarketSubTab.TOP_GAINERS -> R.string.top_gainers
             MarketSubTab.TOP_LOSERS -> R.string.top_losers
             MarketSubTab.ALL -> R.string.All
@@ -1096,15 +1151,6 @@ private fun formatPercent(change: BigDecimal): String {
     val prefix = if (change > BigDecimal.ZERO) "+" else ""
     return "$prefix${change.numberFormat2()}%"
 }
-
-private fun formatSpotPrice(
-    value: String,
-    fiatSymbol: String = Fiats.getSymbol(),
-    fiatRate: Double = Fiats.getRate(),
-): String =
-    runCatching {
-        "$fiatSymbol${BigDecimal(value).multiply(BigDecimal(fiatRate)).priceFormat()}"
-    }.getOrDefault(value)
 
 private fun formatSpotVolume(
     value: String,

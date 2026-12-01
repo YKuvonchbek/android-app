@@ -1,8 +1,7 @@
 package one.mixin.android.repository
 
-import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import one.mixin.android.Constants
 import one.mixin.android.api.response.perps.PerpsFavorite
 import one.mixin.android.api.response.perps.PerpsMarket
@@ -10,9 +9,11 @@ import one.mixin.android.api.response.perps.withDefaults
 import one.mixin.android.api.service.RouteService
 import one.mixin.android.api.service.UserService
 import one.mixin.android.db.PerpsDatabase
+import one.mixin.android.db.withRoomTransaction
 import one.mixin.android.db.perps.PerpsFavoriteDao
 import one.mixin.android.db.perps.PerpsMarketCategoryDao
 import one.mixin.android.db.perps.PerpsMarketDao
+import one.mixin.android.extension.mergeLocalAndRefreshed
 import one.mixin.android.extension.nowInUtc
 import one.mixin.android.ui.wallet.fiatmoney.requestRouteAPI
 import one.mixin.android.vo.market.MarketCategory
@@ -32,13 +33,21 @@ class PerpsMarketRepository
 
         fun observeFavoriteMarkets(): Flow<List<PerpsMarket>> = favoriteDao.observeFavoriteMarkets()
 
-        fun observeFavoriteMarketIds(): Flow<Set<String>> =
-            favoriteDao.observeFavoriteMarketIds().map { marketIds -> marketIds.toSet() }
+        fun observeFavoriteMarketIds(): Flow<List<String>> = favoriteDao.observeFavoriteMarketIds()
 
         fun observeMarketsByCategory(category: MarketCategory): Flow<List<PerpsMarket>> =
             categoryDao.observeMarketsByCategory(category.value)
 
         suspend fun getAllMarkets(): List<PerpsMarket> = marketDao.getAllMarkets()
+
+        suspend fun searchMarkets(query: String): List<PerpsMarket> = marketDao.searchMarkets(query.trim())
+
+        suspend fun searchMarketsOnlineFirst(query: String): List<PerpsMarket> =
+            searchPerpsMarketsOnlineFirst(
+                query = query,
+                searchLocalMarkets = marketDao::searchMarkets,
+                syncOnlineMarkets = { syncAllMarkets() },
+            )
 
         suspend fun getMarket(marketId: String): PerpsMarket? = marketDao.getMarket(marketId)
 
@@ -50,34 +59,40 @@ class PerpsMarketRepository
 
         suspend fun syncFavoriteMarkets(): List<PerpsMarket>? {
             val markets = fetchMarkets(CATEGORY_FAVORITE) ?: return null
-            database.withTransaction {
-                marketDao.upsertList(markets)
+            return database.withRoomTransaction {
+                val mergedMarkets = marketDao.upsertPreservingTradeVolumeScores(markets)
                 favoriteDao.replaceAll(
-                    marketIds = markets.map(PerpsMarket::marketId),
+                    marketIds = mergedMarkets.map(PerpsMarket::marketId),
                     createdAt = nowInUtc(),
                 )
+                mergedMarkets
             }
-            return markets
         }
 
         suspend fun syncCategory(category: MarketCategory): List<PerpsMarket>? {
             val markets = fetchMarkets(category.apiValue) ?: return null
-            database.withTransaction {
-                marketDao.upsertList(markets)
+            return database.withRoomTransaction {
+                val mergedMarkets =
+                    if (category == MarketCategory.TRENDING) {
+                        marketDao.upsertList(markets)
+                        markets
+                    } else {
+                        marketDao.upsertPreservingTradeVolumeScores(markets)
+                    }
                 categoryDao.replaceCategory(
                     category = category.value,
-                    marketIds = markets.map(PerpsMarket::marketId),
+                    marketIds = mergedMarkets.map(PerpsMarket::marketId),
                 )
+                mergedMarkets
             }
-            return markets
         }
 
         suspend fun refreshMarket(marketId: String): PerpsMarket? =
             requestRouteAPI(
                 invokeNetwork = { routeService.getPerpsMarket(marketId) },
                 successBlock = { response ->
-                    response.data?.withDefaults()?.also { market ->
-                        marketDao.upsertSuspend(market)
+                    response.data?.withDefaults()?.let { market ->
+                        marketDao.upsertPreservingTradeVolumeScores(listOf(market)).single()
                     }
                 },
                 failureBlock = { true },
@@ -161,7 +176,10 @@ class PerpsMarketRepository
                     response.data.orEmpty().map(PerpsMarket::withDefaults)
                 },
                 failureBlock = { true },
-                exceptionBlock = { true },
+                exceptionBlock = { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    true
+                },
                 defaultErrorHandle = {},
                 defaultExceptionHandle = {},
                 requestSession = {
@@ -173,3 +191,24 @@ class PerpsMarketRepository
             const val CATEGORY_FAVORITE = "favorite"
         }
     }
+
+internal suspend fun searchPerpsMarketsOnlineFirst(
+    query: String,
+    searchLocalMarkets: suspend (query: String) -> List<PerpsMarket>,
+    syncOnlineMarkets: suspend () -> Unit,
+): List<PerpsMarket> {
+    val normalizedQuery = query.trim()
+    if (normalizedQuery.isBlank()) return emptyList()
+
+    val localMatches = searchLocalMarkets(normalizedQuery)
+
+    return try {
+        syncOnlineMarkets()
+        val refreshedMatches = searchLocalMarkets(normalizedQuery)
+        mergeLocalAndRefreshed(localMatches, refreshedMatches, PerpsMarket::marketId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        localMatches
+    }
+}

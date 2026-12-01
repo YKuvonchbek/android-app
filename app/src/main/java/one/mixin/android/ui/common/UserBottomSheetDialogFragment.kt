@@ -71,6 +71,7 @@ import one.mixin.android.ui.common.profile.ProfileBottomSheetDialogFragment
 import one.mixin.android.ui.conversation.ConversationActivity
 import one.mixin.android.ui.forward.ForwardActivity
 import one.mixin.android.ui.media.SharedMediaActivity
+import one.mixin.android.ui.media.pager.overlay.AvatarViewerOverlay
 import one.mixin.android.ui.search.SearchMessageFragment
 import one.mixin.android.ui.setting.member.MixinMemberUpgradeBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.AllTransactionsFragment
@@ -81,6 +82,7 @@ import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.analytics.AnalyticsTracker
+import one.mixin.android.util.analytics.ThirdPartyUserIdentity
 import one.mixin.android.util.addPinShortcut
 import one.mixin.android.util.debug.debugLongClick
 import one.mixin.android.util.rxpermission.RxPermissions
@@ -201,8 +203,7 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
             if (avatar.isNullOrBlank()) {
                 return@setOnClickListener
             }
-            AvatarActivity.show(requireActivity(), avatar, binding.avatar)
-            dismiss()
+            AvatarViewerOverlay.show(requireActivity(), avatar, binding.avatar)
         }
 
         bottomViewModel.findUserById(user.userId).observe(
@@ -287,7 +288,7 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
                     context?.getClipboardManager()?.setPrimaryClip(
                         ClipData.newPlainText(
                             null,
-                            "mixin://users/${user.userId}",
+                            "mixin://users/${user.userId}\n${ThirdPartyUserIdentity.hashedUserId(user.userId)}",
                         ),
                     )
                 },

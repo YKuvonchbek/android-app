@@ -4,6 +4,7 @@ package one.mixin.android.ui.wallet.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,55 +17,61 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
-import androidx.compose.material.DropdownMenu
-import androidx.compose.material.DropdownMenuItem
-import androidx.compose.material.ExperimentalMaterialApi
-import androidx.compose.material.ExposedDropdownMenuBox
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
-import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
-import androidx.compose.material.TextField
-import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.crypto.CryptoWalletHelper
+import one.mixin.android.crypto.UtxoKeyGenerator
 import one.mixin.android.crypto.isEvmAddressValid
 import one.mixin.android.crypto.isEvmPrivateKeyValid
 import one.mixin.android.crypto.isSolanaAddressValid
 import one.mixin.android.crypto.isSolanaHexPrivateKeyValid
 import one.mixin.android.crypto.isSolanaPrivateKeyValid
+import one.mixin.android.extension.findFragmentActivityOrNull
 import one.mixin.android.extension.openUrl
 import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.home.web3.components.PageScaffold
 import one.mixin.android.ui.wallet.WalletSecurityActivity
 import one.mixin.android.ui.wallet.alert.components.cardBackground
+import one.mixin.android.ui.wallet.network.NetworkOption
+import one.mixin.android.ui.wallet.network.NetworkSelectBottomSheetDialogFragment
 import one.mixin.android.util.encodeToBase58String
-import org.bitcoinj.base.AddressParser
 import org.bitcoinj.base.BitcoinNetwork
 import org.bitcoinj.crypto.DumpedPrivateKey
 import org.bitcoinj.crypto.ECKey
@@ -73,7 +80,6 @@ import org.web3j.utils.Numeric
 import timber.log.Timber
 import java.math.BigInteger
 
-@OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun ImportWalletDetailPage(
     mode: WalletSecurityActivity.Mode,
@@ -86,12 +92,20 @@ fun ImportWalletDetailPage(
     defaultWalletName: String? = null,
 ) {
     val context = LocalContext.current
-    var text by remember(contentText) { mutableStateOf(contentText) }
+    val textState = remember { TextFieldState(initialText = contentText) }
+    LaunchedEffect(contentText) {
+        if (textState.text.toString() != contentText) {
+            textState.setTextAndPlaceCursorAtEnd(contentText)
+        }
+    }
+    val text = textState.text.toString()
     val clipboardManager = LocalClipboardManager.current
     val walletViewModel: Web3ViewModel = hiltViewModel()
 
     val networks = mapOf(
         "Bitcoin" to Constants.ChainId.BITCOIN_CHAIN_ID,
+        "Pearl" to Constants.ChainId.PEARL_CHAIN_ID,
+        "Litecoin" to Constants.ChainId.Litecoin,
         "Ethereum" to Constants.ChainId.ETHEREUM_CHAIN_ID,
         "Base" to Constants.ChainId.Base,
         "BSC" to Constants.ChainId.BinanceSmartChain,
@@ -100,35 +114,40 @@ fun ImportWalletDetailPage(
         "Optimism" to Constants.ChainId.Optimism,
         "Avalanche" to Constants.ChainId.Avalanche,
         "HyperEVM" to Constants.ChainId.HyperEVM,
+        "X Layer" to Constants.ChainId.XLayer,
+        "Robinhood" to Constants.ChainId.Robinhood,
+        "Arc" to Constants.ChainId.Arc,
         "Solana" to Constants.ChainId.SOLANA_CHAIN_ID
     )
-    var expanded by remember { mutableStateOf(false) }
     val initialNetworkName = remember(chainId) {
         if (chainId == null) null
         else networks.entries.find { it.value == chainId }?.key
     }
 
-    var selectedNetworkName by remember(initialNetworkName) {
+    var selectedNetworkName by rememberSaveable(initialNetworkName) {
         mutableStateOf(initialNetworkName ?: "Ethereum")
     }
     val showWalletNameInput = mode == WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY ||
         mode == WalletSecurityActivity.Mode.ADD_WATCH_ADDRESS
-    var walletName by remember(showWalletNameInput) { mutableStateOf("") }
-    var hasInitializedWalletName by remember(showWalletNameInput) { mutableStateOf(false) }
+    val walletNameState = rememberTextFieldState()
+    val walletName = walletNameState.text.toString()
+    var hasInitializedWalletName by rememberSaveable(showWalletNameInput) { mutableStateOf(false) }
 
     LaunchedEffect(defaultWalletName, showWalletNameInput) {
         if (showWalletNameInput && !hasInitializedWalletName && !defaultWalletName.isNullOrBlank()) {
-            walletName = defaultWalletName
+            walletNameState.setTextAndPlaceCursorAtEnd(defaultWalletName.take(36))
             hasInitializedWalletName = true
         }
     }
 
 
     val isEvmNetwork = when (selectedNetworkName) {
-        "Ethereum", "Base", "BSC", "Polygon", "Arbitrum", "Optimism", "Avalanche", "HyperEVM" -> true
+        "Ethereum", "Base", "BSC", "Polygon", "Arbitrum", "Optimism", "Avalanche", "HyperEVM", "X Layer", "Robinhood", "Arc" -> true
         else -> false
     }
     val isBitcoin: Boolean = selectedNetworkName == "Bitcoin"
+    val isPearl: Boolean = selectedNetworkName == "Pearl"
+    val isLitecoin: Boolean = selectedNetworkName == "Litecoin"
     val isSolana = selectedNetworkName == "Solana"
 
     val currentChainId = networks[selectedNetworkName] ?: ""
@@ -150,7 +169,9 @@ fun ImportWalletDetailPage(
                 WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY, WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY -> {
                     if (isEvmNetwork && isEvmPrivateKeyValid(text)) {
                         CryptoWalletHelper.privateKeyToAddress(text, currentChainId)
-                    } else if (isBitcoin && isBitcoinPrivateKeyValid(text)) {
+                    } else if ((isBitcoin || isPearl) && isBitcoinPrivateKeyValid(text)) {
+                        CryptoWalletHelper.privateKeyToAddress(text, currentChainId)
+                    } else if (isLitecoin) {
                         CryptoWalletHelper.privateKeyToAddress(text, currentChainId)
                     } else if (isSolana && isSolanaPrivateKeyValid(text)) {
                         CryptoWalletHelper.privateKeyToAddress(text, currentChainId)
@@ -160,7 +181,7 @@ fun ImportWalletDetailPage(
                 }
                 WalletSecurityActivity.Mode.ADD_WATCH_ADDRESS -> {
                     if ((isEvmNetwork && isEvmAddressValid(text)) ||
-                        (isBitcoin && isBitcoinAddressValid(text)) ||
+                        ((isBitcoin || isPearl || isLitecoin) && UtxoKeyGenerator.isAddressValid(text, currentChainId)) ||
                         (isSolana && isSolanaAddressValid(text))) {
                         text
                     } else {
@@ -189,53 +210,41 @@ fun ImportWalletDetailPage(
         }
     }
 
-    val isInputValid by remember(mode, text, isEvmNetwork) {
-        derivedStateOf {
-            when (mode) {
-                WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY,
-                WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY -> {
-                    if (isEvmNetwork) {
-                        isEvmPrivateKeyValid(text)
-                    } else if (isBitcoin) {
-                        isBitcoinPrivateKeyValid(text)
-                    } else if (isSolana) {
-                        isSolanaPrivateKeyValid(text)
-                    } else {
-                        false
-                    }
+    val isInputValid = remember(mode, text, isEvmNetwork, isBitcoin, isPearl, isLitecoin, isSolana) {
+        when (mode) {
+            WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY,
+            WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY -> {
+                if (isEvmNetwork) {
+                    isEvmPrivateKeyValid(text)
+                } else if (isBitcoin || isPearl) {
+                    isBitcoinPrivateKeyValid(text)
+                } else if (isLitecoin) {
+                    runCatching { UtxoKeyGenerator.parseLitecoinPrivateKey(text) }.isSuccess
+                } else if (isSolana) {
+                    isSolanaPrivateKeyValid(text)
+                } else {
+                    false
                 }
-                WalletSecurityActivity.Mode.ADD_WATCH_ADDRESS -> {
-                    if (isEvmNetwork) {
-                        isEvmAddressValid(text)
-                    } else if (isBitcoin) {
-                        isBitcoinAddressValid(text)
-                    } else if(isSolana) {
-                        isSolanaAddressValid(text)
-                    } else {
-                        false
-                    }
-                }
-                else -> false
             }
+            WalletSecurityActivity.Mode.ADD_WATCH_ADDRESS -> {
+                if (isEvmNetwork) {
+                    isEvmAddressValid(text)
+                } else if (isBitcoin || isPearl || isLitecoin) {
+                    UtxoKeyGenerator.isAddressValid(text, currentChainId)
+                } else if(isSolana) {
+                    isSolanaAddressValid(text)
+                } else {
+                    false
+                }
+            }
+            else -> false
         }
     }
 
-    val showInvalidError by remember(text, isInputValid) {
-        derivedStateOf {
-            text.isNotEmpty() && !isInputValid
-        }
-    }
+    val showInvalidError = text.isNotEmpty() && !isInputValid
 
-    val showReimportMismatchError by remember(mode, isInputValid, isAddressMismatched) {
-        derivedStateOf {
-            mode == WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY && text.isNotEmpty() && isInputValid && isAddressMismatched
-        }
-    }
-    val isWalletNameValid by remember(showWalletNameInput, walletName) {
-        derivedStateOf {
-            !showWalletNameInput || walletName.trim().isNotEmpty()
-        }
-    }
+    val showReimportMismatchError = mode == WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY && text.isNotEmpty() && isInputValid && isAddressMismatched
+    val isWalletNameValid = !showWalletNameInput || walletName.trim().isNotEmpty()
 
     val isButtonEnabled = when (mode) {
         WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY -> isInputValid && !isAddressMismatched
@@ -252,7 +261,8 @@ fun ImportWalletDetailPage(
         WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY,
         WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY -> when {
             isSolana -> stringResource(R.string.solana_private_key_hint)
-            isBitcoin -> stringResource(R.string.bitcoin_private_key_hint)
+            isBitcoin || isPearl -> stringResource(R.string.bitcoin_private_key_hint)
+            isLitecoin -> stringResource(R.string.private_key_hint)
             else -> stringResource(R.string.ethereum_private_key_hint)
         }
         WalletSecurityActivity.Mode.ADD_WATCH_ADDRESS -> stringResource(R.string.address_hint)
@@ -273,99 +283,105 @@ fun ImportWalletDetailPage(
                 modifier = Modifier
                     .imePadding()
                     .fillMaxSize()
-                    .padding(16.dp)
+                    .padding(horizontal = 10.dp, vertical = 16.dp)
             ) {
                 if (showWalletNameInput) {
-                    TextField(
-                        value = walletName,
-                        onValueChange = { if (it.length <= 36) walletName = it },
-                        label = { Text(stringResource(R.string.Wallet_Name), color = MixinAppTheme.colors.accent) },
-                        singleLine = true,
-                        colors = TextFieldDefaults.textFieldColors(
-                            textColor = MixinAppTheme.colors.textPrimary,
-                            backgroundColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            disabledIndicatorColor = Color.Transparent,
-                            cursorColor = MixinAppTheme.colors.accent,
-                        ),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                color = MixinAppTheme.colors.background,
-                            )
+                            .background(color = MixinAppTheme.colors.background)
                             .border(
                                 width = 1.dp,
                                 color = MixinAppTheme.colors.borderColor,
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RoundedCornerShape(8.dp),
                             )
-                    )
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.Wallet_Name),
+                            color = MixinAppTheme.colors.accent,
+                            fontSize = 12.sp,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        BasicTextField(
+                            state = walletNameState,
+                            inputTransformation = InputTransformation {
+                                if (length > 36) {
+                                    revertAllChanges()
+                                }
+                            },
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            cursorBrush = SolidColor(MixinAppTheme.colors.accent),
+                            textStyle = TextStyle(
+                                color = MixinAppTheme.colors.textPrimary,
+                                fontSize = 16.sp,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
-                ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = {
-                        if (chainId == null) {
-                            expanded = !expanded
-                        }
-                    },
-                ) {
-                    TextField(
-                        readOnly = true,
-                        value = selectedNetworkName,
-                        onValueChange = { },
-                        label = { Text(stringResource(R.string.Choose_Network), color = MixinAppTheme.colors.accent) },
-                        trailingIcon = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(color = MixinAppTheme.colors.background)
+                        .border(
+                            width = 1.dp,
+                            color = MixinAppTheme.colors.borderColor,
+                            shape = RoundedCornerShape(8.dp),
+                        )
+                        .then(
                             if (chainId == null) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_sort_arrow_down),
-                                    contentDescription = null,
-                                    tint = MixinAppTheme.colors.iconGray
-                                )
-                            }
-                        },
-                        colors = TextFieldDefaults.textFieldColors(
-                            textColor = MixinAppTheme.colors.textPrimary,
-                            backgroundColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            disabledIndicatorColor = Color.Transparent,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                color = MixinAppTheme.colors.background,
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = MixinAppTheme.colors.borderColor,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                    )
-                    DropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = {
-                            expanded = false
-                        },
-                    ) {
-                        networks.keys.forEach { networkName ->
-                            DropdownMenuItem(
-                                onClick = {
-                                    selectedNetworkName = networkName
-                                    expanded = false
+                                Modifier.clickable {
+                                    val fragmentManager = context.findFragmentActivityOrNull()?.supportFragmentManager
+                                        ?: return@clickable
+                                    if (fragmentManager.findFragmentByTag(NetworkSelectBottomSheetDialogFragment.TAG) != null) {
+                                        return@clickable
+                                    }
+                                    val options = ArrayList(networks.map { (name, id) -> NetworkOption(id, name) })
+                                    NetworkSelectBottomSheetDialogFragment.newInstance(
+                                        options,
+                                        networks[selectedNetworkName],
+                                    ).apply {
+                                        onNetworkSelected = { option ->
+                                            selectedNetworkName = option.name
+                                        }
+                                    }.showNow(fragmentManager, NetworkSelectBottomSheetDialogFragment.TAG)
                                 }
-                            ) {
-                                Text(text = networkName, color = MixinAppTheme.colors.textPrimary)
+                            } else {
+                                Modifier
                             }
-                        }
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.Choose_Network),
+                            color = MixinAppTheme.colors.accent,
+                            fontSize = 12.sp,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = selectedNetworkName,
+                            color = MixinAppTheme.colors.textPrimary,
+                            fontSize = 16.sp,
+                        )
+                    }
+                    if (chainId == null) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sort_arrow_down),
+                            contentDescription = null,
+                            tint = MixinAppTheme.colors.iconGray,
+                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Box(
                     modifier = Modifier
@@ -376,32 +392,42 @@ fun ImportWalletDetailPage(
                             cornerRadius = 8.dp
                         )
                 ) {
-                    OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        placeholder = { Text(hint) },
+                    BasicTextField(
+                        state = textState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 150.dp)
-                            .padding(0.dp),
-                        maxLines = 5,
-                        shape = RoundedCornerShape(8.dp),
-                        colors = TextFieldDefaults.outlinedTextFieldColors(
-                            textColor = MixinAppTheme.colors.textPrimary,
-                            backgroundColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedBorderColor = Color.Transparent,
-                            cursorColor = MixinAppTheme.colors.accent
+                            .heightIn(min = 150.dp),
+                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
+                        cursorBrush = SolidColor(MixinAppTheme.colors.accent),
+                        textStyle = TextStyle(
+                            color = MixinAppTheme.colors.textPrimary,
+                            fontSize = 16.sp,
                         ),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Done
-                        )
+                        ),
+                        decorator = { innerTextField ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                            ) {
+                                if (text.isEmpty()) {
+                                    Text(
+                                        text = hint,
+                                        color = MixinAppTheme.colors.textAssist,
+                                        fontSize = 16.sp,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
                     )
                     if (text.isNotBlank()) {
                         IconButton(
                             onClick = {
-                                text = ""
+                                textState.clearText()
                             }, modifier = Modifier.align(Alignment.BottomEnd)
                         ) {
                             Icon(
@@ -415,7 +441,7 @@ fun ImportWalletDetailPage(
                             IconButton(
                                 onClick = {
                                     clipboardManager.getText()?.let {
-                                        text = it.text
+                                        textState.setTextAndPlaceCursorAtEnd(it.text)
                                     }
                                 },
                             ) {
@@ -504,7 +530,7 @@ fun ImportWalletDetailPage(
                             currentChainId,
                             if (mode == WalletSecurityActivity.Mode.ADD_WATCH_ADDRESS && isEvmNetwork) {
                                 Keys.toChecksumAddress(text)
-                            } else if ((mode == WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY || mode == WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY) && isBitcoin) {
+                            } else if ((mode == WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY || mode == WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY) && (isBitcoin || isPearl)) {
                                 requireNotNull(normalizeBitcoinPrivateKeyToWif(text))
                             } else if ((mode == WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY || mode == WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY) && isSolana // import solana key
                                 && isSolanaHexPrivateKeyValid(text)
@@ -536,7 +562,7 @@ fun ImportWalletDetailPage(
                         color = Color.White
                     )
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
@@ -587,14 +613,5 @@ private fun normalizeBitcoinPrivateKeyToWif(privateKey: String): String? {
         }
     } catch (e: Exception) {
         null
-    }
-}
-
-private fun isBitcoinAddressValid(address: String): Boolean {
-    return try {
-        AddressParser.getDefault(BitcoinNetwork.MAINNET).parseAddress(address)
-        true
-    } catch (e: Exception) {
-        false
     }
 }

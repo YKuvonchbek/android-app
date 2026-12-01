@@ -1,23 +1,43 @@
+import java.io.BufferedOutputStream
+import java.io.FileOutputStream
+import java.util.TreeMap
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.zip.ZipFile
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.commons.ClassRemapper
+import org.objectweb.asm.commons.Remapper
+
 plugins {
     id("com.android.application")
     id("dagger.hilt.android.plugin")
     id("org.jetbrains.kotlin.plugin.parcelize")
     id("de.undercouch.download")
     id("com.google.devtools.ksp")
+    id("androidx.room3")
     id("com.google.android.libraries.mapsplatform.secrets-gradle-plugin")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.firebase.firebase-perf")
-    id("com.bugsnag.android.gradle")
+    id("com.bugsnag.gradle")
 }
 
 apply(plugin = "com.google.gms.google-services")
 apply(plugin = "com.google.firebase.crashlytics")
 
-val versionMajor = 6
-val versionMinor = 0
-val versionPatch = 0
-val versionBuild = 2
+val versionMajor = 7
+val versionMinor = 2
+val versionPatch = 1
+val versionBuild = 0
 
 val androidNdkVersion = rootProject.extra["androidNdkVersion"] as String
 val jetifierVersion = rootProject.extra["jetifierVersion"] as String
@@ -38,10 +58,10 @@ val pagingVersion = rootProject.extra["pagingVersion"] as String
 val coilVersion = rootProject.extra["coilVersion"] as String
 val collectionVersion = rootProject.extra["collectionVersion"] as String
 val roomVersion = rootProject.extra["roomVersion"] as String
+val sqliteVersion = rootProject.extra["sqliteVersion"] as String
 val navigationVersion = rootProject.extra["navigationVersion"] as String
 val workManagerVersion = rootProject.extra["workManagerVersion"] as String
 val constraintLayoutVersion = rootProject.extra["constraintLayoutVersion"] as String
-val constraintLayoutComposeVersion = rootProject.extra["constraintLayoutComposeVersion"] as String
 val supportLibVersion = rootProject.extra["supportLibVersion"] as String
 val recyclerViewVersion = rootProject.extra["recyclerViewVersion"] as String
 val browserVersion = rootProject.extra["browserVersion"] as String
@@ -103,15 +123,11 @@ val autodisposeVersion = rootProject.extra["autodisposeVersion"] as String
 val bitcoinPaymentUriVersion = rootProject.extra["bitcoinPaymentUriVersion"] as String
 val startupVersion = rootProject.extra["startupVersion"] as String
 val dnsVersion = rootProject.extra["dnsVersion"] as String
-val audioSwitchVersion = rootProject.extra["audioSwitchVersion"] as String
 val balloonVersion = rootProject.extra["balloonVersion"] as String
 val markdownVersion = rootProject.extra["markdownVersion"] as String
 val bcVersion = rootProject.extra["bcVersion"] as String
 val jsonVersion = rootProject.extra["jsonVersion"] as String
-val composeVersion = rootProject.extra["composeVersion"] as String
-val accompanistVersion = rootProject.extra["accompanistVersion"] as String
 val sol4kVersion = rootProject.extra["sol4kVersion"] as String
-val protobufVersion = rootProject.extra["protobufVersion"] as String
 val kotsonVersion = rootProject.extra["kotsonVersion"] as String
 val lottieComposeVersion = rootProject.extra["lottieComposeVersion"] as String
 val composeBomVersion = rootProject.extra["composeBomVersion"] as String
@@ -124,13 +140,6 @@ val tweetnaclVersion = rootProject.extra["tweetnaclVersion"] as String
 val sol4kUtilitiesVersion = rootProject.extra["sol4kUtilitiesVersion"] as String
 val desugarJdkLibsVersion = rootProject.extra["desugarJdkLibsVersion"] as String
 val bugsnagVersion = rootProject.extra["bugsnagVersion"] as String
-val sumsubVersion = rootProject.extra["sumsubVersion"] as String
-val checkoutFramesVersion = rootProject.extra["checkoutFramesVersion"] as String
-val checkoutSecureVersion = rootProject.extra["checkoutSecureVersion"] as String
-val checkoutRiskVersion = rootProject.extra["checkoutRiskVersion"] as String
-val playWalletVersion = rootProject.extra["playWalletVersion"] as String
-val playPayVersion = rootProject.extra["playPayVersion"] as String
-val datastoreVersion = rootProject.extra["datastoreVersion"] as String
 val appsFlyerVersion = rootProject.extra["appsFlyerVersion"] as String
 val installReferrerVersion = rootProject.extra["installReferrerVersion"] as String
 val billingVersion = rootProject.extra["billingVersion"] as String
@@ -138,13 +147,17 @@ val billingVersion = rootProject.extra["billingVersion"] as String
 val includeDebugX86_64 = project.findProperty("includeDebugX86_64")?.toString()?.toBoolean() ?: false
 
 android {
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     ndkVersion = androidNdkVersion
     namespace = "one.mixin.android"
     defaultConfig {
         applicationId = "one.mixin.messenger"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = versionMajor * 1000000 + versionMinor * 10000 + versionPatch * 100 + versionBuild
         versionName = "$versionMajor.$versionMinor.$versionPatch"
         multiDexEnabled = true
@@ -167,7 +180,7 @@ android {
         }
         jniLibs {
             useLegacyPackaging = true
-            pickFirsts += setOf("lib/x86_64/libcurve25519.so")
+            pickFirsts += setOf("lib/arm64-v8a/libcurve25519.so", "lib/x86_64/libcurve25519.so")
         }
     }
 
@@ -199,7 +212,7 @@ android {
         }
         getByName("androidTest") {
             java.directories.add(sharedTestDir)
-            assets.directories.add("$projectDir/schemas")
+            assets.directories.add("$projectDir/schemas/googlePlay")
         }
     }
 
@@ -232,7 +245,8 @@ android {
         }
     }
 
-    testBuildType = "debug"
+    // Instrumented tests install one.mixin.messenger.test, leaving the debug and release package in place.
+    testBuildType = "staging"
 
     signingConfigs {
         getByName("debug") {
@@ -295,8 +309,12 @@ android {
 
     testOptions {
         unitTests {
-            isIncludeAndroidResources = false
+            all { it.maxHeapSize = "2g" }
+            isIncludeAndroidResources = true
             isReturnDefaultValues = true
+            all {
+                it.maxHeapSize = "2g"
+            }
         }
     }
 
@@ -320,16 +338,117 @@ android {
             }
         }
         exclude(group = "org.bouncycastle", module = "bcprov-jdk18on")
+        if ((name.endsWith("RuntimeClasspath") || name.endsWith("CompileClasspath")) && !name.contains("Test")) {
+            // spongycastle leaks junit into the app, which pins androidTest to hamcrest 1.3
+            exclude(group = "junit", module = "junit")
+            exclude(group = "org.hamcrest")
+        }
     }
 }
 
-bugsnag {
-    uploadNdkMappings = false
+androidComponents {
+    onVariants { variant ->
+        variant.hostTests.values.forEach { test ->
+            test.manifestPlaceholders.putAll(
+                mapOf("GOOGLE_MAP_KEY" to "unit-test", "BUGSNAG_KEY" to "unit-test"),
+            )
+        }
+    }
+    onVariants(selector().withBuildType("release")) { variant ->
+        val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+        tasks.matching { it.name == "assemble$variantName" || it.name == "bundle$variantName" }.configureEach {
+            finalizedBy("bugsnagUpload${variantName}ProguardMapping", "bugsnagCreate${variantName}Build")
+        }
+    }
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-    arg("room.incremental", "true")
+// The BugSnag plugin extracts its embedded bugsnag-cli to a temp file at configuration time and the
+// configuration cache stores that path. Once the OS cleans the temp dir, cached builds fail with
+// "A problem occurred starting process '.../bugsnag-cli…'", so force a fresh configuration for these tasks.
+tasks.matching { it.name.startsWith("bugsnag") }.configureEach {
+    notCompatibleWithConfigurationCache("bugsnag-cli is extracted to a temp file at configuration time")
+}
+
+room3 {
+    schemaDirectory("googlePlay", "$projectDir/schemas/googlePlay")
+    schemaDirectory("otherChannel", "$projectDir/schemas/otherChannel")
+}
+
+@CacheableTask
+abstract class RelocateSignalProtobufTask : DefaultTask() {
+    @get:Classpath
+    abstract val inputJars: ConfigurableFileCollection
+
+    @get:OutputFile
+    abstract val outputJar: RegularFileProperty
+
+    @TaskAction
+    fun relocate() {
+        val sourceInternalPrefix = "com/google/protobuf/"
+        val targetInternalPrefix = "org/whispersystems/libsignal/shaded/protobuf/"
+        val sourceDotPrefix = "com.google.protobuf."
+        val targetDotPrefix = "org.whispersystems.libsignal.shaded.protobuf."
+
+        val remapper = object : Remapper(Opcodes.ASM9) {
+            override fun map(internalName: String): String =
+                if (internalName.startsWith(sourceInternalPrefix)) {
+                    targetInternalPrefix + internalName.removePrefix(sourceInternalPrefix)
+                } else {
+                    internalName
+                }
+
+            override fun mapValue(value: Any?): Any? =
+                if (value is String && value.startsWith(sourceDotPrefix)) {
+                    targetDotPrefix + value.removePrefix(sourceDotPrefix)
+                } else {
+                    super.mapValue(value)
+                }
+        }
+
+        val relocatedEntries = TreeMap<String, ByteArray>()
+        inputJars.files.sortedBy { it.name }.forEach { jarFile ->
+            ZipFile(jarFile).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val name = entry.name
+                    if (!name.endsWith(".class") || name == "module-info.class") continue
+                    val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                    val reader = ClassReader(bytes)
+                    val writer = ClassWriter(0)
+                    reader.accept(ClassRemapper(writer, remapper), 0)
+                    val mappedName = remapper.map(name.removeSuffix(".class")) + ".class"
+                    check(relocatedEntries.put(mappedName, writer.toByteArray()) == null) {
+                        "Duplicate relocated class entry: $mappedName"
+                    }
+                }
+            }
+        }
+
+        val outFile = outputJar.get().asFile
+        outFile.parentFile.mkdirs()
+        JarOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { jos ->
+            for ((entryName, classBytes) in relocatedEntries) {
+                val jarEntry = JarEntry(entryName).apply { time = 0L }
+                jos.putNextEntry(jarEntry)
+                jos.write(classBytes)
+                jos.closeEntry()
+            }
+        }
+    }
+}
+
+// signal-protocol-java 2.8.1 uses protoc 3.10.0 proto2 raw message info, which fails at runtime
+// on protobuf-javalite >= 3.14. Relocate its protobuf classes so other libraries can use modern javalite.
+val signalProtobufShade = configurations.create("signalProtobufShade") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
+val relocateSignalProtobuf = tasks.register<RelocateSignalProtobufTask>("relocateSignalProtobuf") {
+    inputJars.from(signalProtobufShade)
+    outputJar.set(layout.buildDirectory.file("generated/shadedJars/signal-protocol-shaded.jar"))
 }
 
 dependencies {
@@ -339,9 +458,15 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:$desugarJdkLibsVersion")
     implementation(platform("com.google.firebase:firebase-bom:$firebaseBomVersion"))
     implementation("com.google.firebase:firebase-perf")
+    constraints {
+        implementation("com.google.firebase:protolite-well-known-types:19.0.0") {
+            because("protobuf-javalite 4.x bundles DescriptorProtos and descriptor.proto")
+        }
+    }
     implementation(fileTree(mapOf("include" to listOf("*.aar"), "dir" to "libs")))
     implementation("androidx.fragment:fragment-ktx:$fragmentVersion")
     implementation("androidx.activity:activity-ktx:$activityVersion")
+    implementation("androidx.window:window:1.5.0")
     implementation("androidx.appcompat:appcompat:$appcompatVersion")
     implementation("androidx.legacy:legacy-support-v4:$supportLibVersion")
     implementation("com.google.android.material:material:$mdcVersion")
@@ -387,12 +512,14 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-service:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-common-java8:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-process:$lifecycleVersion")
-    implementation("androidx.room:room-runtime:$roomVersion")
-    implementation("androidx.room:room-paging:$roomVersion")
-    ksp("androidx.room:room-compiler:$roomVersion")
-    implementation("androidx.room:room-rxjava2:$roomVersion")
-    implementation("androidx.room:room-ktx:$roomVersion")
-    androidTestImplementation("androidx.room:room-testing:$roomVersion")
+    implementation("androidx.room3:room3-runtime:$roomVersion")
+    implementation("androidx.room3:room3-paging:$roomVersion")
+    implementation("androidx.room3:room3-livedata:$roomVersion")
+    implementation("androidx.sqlite:sqlite-framework:$sqliteVersion")
+    compileOnly(project(":query-codegen"))
+    ksp(project(":query-codegen"))
+    ksp("androidx.room3:room3-compiler:$roomVersion")
+    androidTestImplementation("androidx.room3:room3-testing:$roomVersion")
 
     // media3
     implementation("androidx.media3:media3-exoplayer:$media3Version")
@@ -450,12 +577,6 @@ dependencies {
     implementation("com.google.firebase:firebase-analytics")
     implementation("com.google.firebase:firebase-crashlytics")
 
-    implementation("com.google.protobuf:protobuf-javalite") {
-        version {
-            strictly(protobufVersion)
-        }
-    }
-
     implementation("com.google.mlkit:barcode-scanning:$mlkitBarcodeVersion")
     implementation("com.google.android.play:app-update-ktx:$playVersion")
     implementation("com.google.android.gms:play-services-maps:$playServicesMapsVersion")
@@ -463,7 +584,16 @@ dependencies {
     implementation("com.google.android.gms:play-services-cronet:$googlePlayServicesVersion")
     implementation("com.google.zxing:core:$zxingVersion")
     implementation("com.github.tougee:sticky-headers-recyclerview:$stickyHeadersRecyclerViewVersion")
-    implementation("org.whispersystems:signal-protocol-android:$signalVersion")
+    signalProtobufShade("org.whispersystems:signal-protocol-java:$signalVersion")
+    signalProtobufShade("com.google.protobuf:protobuf-javalite") {
+        version {
+            strictly("3.11.0")
+        }
+    }
+    implementation(files(relocateSignalProtobuf))
+    implementation("org.whispersystems:signal-protocol-android:$signalVersion") {
+        exclude(group = "org.whispersystems", module = "signal-protocol-java")
+    }
     implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutinesVersion")
@@ -501,7 +631,6 @@ dependencies {
     implementation("com.caverock:androidsvg-aar:$svgVersion")
     implementation("androidx.startup:startup-runtime:$startupVersion")
     implementation("dnsjava:dnsjava:$dnsVersion")
-    implementation("com.github.SeniorZhai:audioswitch:$audioSwitchVersion")
     implementation("com.github.skydoves:balloon:$balloonVersion")
     implementation("org.osmdroid:osmdroid-android:$streetMapVersion")
     implementation("com.mattprecious.swirl:swirl:$swirlVersion")
@@ -512,24 +641,20 @@ dependencies {
     implementation("com.github.komputing.khash:keccak-jvm:$keccakVersion")
 
     // compose
-    debugImplementation("androidx.compose.ui:ui-tooling:$composeVersion")
-    implementation("androidx.compose.ui:ui:$composeVersion")
-    implementation("androidx.compose.material:material:$composeVersion")
-    implementation("androidx.compose.ui:ui-tooling-preview:$composeVersion")
-    implementation("androidx.compose.runtime:runtime:$composeVersion")
-    implementation("androidx.compose.runtime:runtime-livedata:$composeVersion")
-    implementation("androidx.compose.runtime:runtime-rxjava2:$composeVersion")
-    implementation("androidx.compose.foundation:foundation:$composeVersion")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material:material")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.runtime:runtime")
+    implementation("androidx.compose.runtime:runtime-livedata")
+    implementation("androidx.compose.runtime:runtime-rxjava2")
+    implementation("androidx.compose.foundation:foundation")
     implementation("androidx.paging:paging-compose:$pagingVersion")
     implementation(platform("androidx.compose:compose-bom:$composeBomVersion"))
-    implementation("androidx.constraintlayout:constraintlayout-compose:$constraintLayoutComposeVersion")
     implementation("androidx.activity:activity-compose:$activityVersion")
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4:$composeVersion")
-
-    // accompanist
-    implementation("com.google.accompanist:accompanist-navigation-animation:$accompanistVersion")
-    implementation("com.google.accompanist:accompanist-pager:$accompanistVersion")
-    implementation("com.google.accompanist:accompanist-pager-indicators:$accompanistVersion")
+    androidTestImplementation(platform("androidx.compose:compose-bom:$composeBomVersion"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
 
     // wallet connect && web3j
     implementation("org.web3j:core:$web3jVersion")
@@ -579,28 +704,6 @@ dependencies {
 
     // ML Kit
     implementation("com.google.mlkit:entity-extraction:$entityExtractionVersion")
-
-    testImplementation("com.google.protobuf:protobuf-javalite") {
-        version {
-            strictly(protobufVersion)
-        }
-    }
-
-    // SumSub
-    implementation("com.sumsub.sns:idensic-mobile-sdk:$sumsubVersion") {
-        exclude(group = "com.twilio.audioswitch", module = "AudioDevice")
-    }
-    // checkout
-    implementation("com.github.checkout:frames-android:$checkoutFramesVersion")
-    implementation("com.checkout:checkout-sdk-3ds-android:$checkoutSecureVersion")
-    implementation("com.github.checkout:checkout-risk-sdk-android:$checkoutRiskVersion")
-
-    // google play
-    implementation("com.google.android.gms:play-services-wallet:$playWalletVersion")
-    implementation("com.google.android.gms:play-services-pay:$playPayVersion")
-
-    // Jetpack Datastore - Proto Datastore
-    implementation("androidx.datastore:datastore:$datastoreVersion")
 
     // AppsFlyer
     implementation("com.appsflyer:af-android-sdk:$appsFlyerVersion") {

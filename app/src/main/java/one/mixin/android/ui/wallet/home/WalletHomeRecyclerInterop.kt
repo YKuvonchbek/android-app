@@ -75,9 +75,10 @@ import java.math.BigDecimal
 @Composable
 fun PrivacyTokenRecycler(
     tokens: List<TokenItem>,
+    earnAssetIds: Set<String> = emptySet(),
     onClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    itemSpacing: Dp = 20.dp,
+    itemSpacing: Dp = 16.dp,
 ) {
     WalletHomeItemColumn(
         count = tokens.size,
@@ -86,6 +87,7 @@ fun PrivacyTokenRecycler(
     ) { index ->
         PrivacyWalletTokenItem(
             token = tokens[index],
+            isEarn = tokens[index].assetId in earnAssetIds,
             onClick = { onClick(index) },
         )
     }
@@ -96,7 +98,7 @@ fun Web3TokenRecycler(
     tokens: List<Web3TokenItem>,
     onClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    itemSpacing: Dp = 20.dp,
+    itemSpacing: Dp = 16.dp,
 ) {
     WalletHomeItemColumn(
         count = tokens.size,
@@ -116,7 +118,7 @@ fun PrivacyTransactionRecycler(
     onClick: (Int) -> Unit,
     onUserClick: (String) -> Unit,
     modifier: Modifier = Modifier,
-    itemSpacing: Dp = 20.dp,
+    itemSpacing: Dp = 16.dp,
     contentHorizontalPadding: Dp = 16.dp,
 ) {
     val spacing = with(LocalDensity.current) { itemSpacing.roundToPx() }
@@ -175,13 +177,15 @@ fun PrivacyTransactionRecycler(
 fun Web3TransactionRecycler(
     transactions: List<Web3TransactionItem>,
     onClick: (Int) -> Unit,
+    onTokenClick: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
-    itemSpacing: Dp = 20.dp,
+    itemSpacing: Dp = 16.dp,
     contentHorizontalPadding: Dp = 16.dp,
 ) {
     val spacing = with(LocalDensity.current) { itemSpacing.roundToPx() }
     val contentHorizontalPaddingPx = with(LocalDensity.current) { contentHorizontalPadding.roundToPx() }
     val currentOnClick = rememberUpdatedState(onClick)
+    val currentOnTokenClick = rememberUpdatedState(onTokenClick)
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -198,6 +202,7 @@ fun Web3TransactionRecycler(
         update = { recyclerView ->
             (recyclerView.adapter as Web3TransactionListAdapter).apply {
                 updateOnClick { currentOnClick.value(it) }
+                updateOnTokenClick { currentOnTokenClick.value(it) }
                 submitList(transactions)
             }
         },
@@ -220,8 +225,6 @@ fun PositionRecycler(
         OpenPositionItem(
             position = positions[index],
             onClick = { onClick(index) },
-            compact = compact,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = if (compact) 4.dp else 8.dp),
         )
     }
 }
@@ -249,6 +252,7 @@ private class Web3TransactionListAdapter(
 ) : RecyclerView.Adapter<Web3TransactionHolder>() {
     private var items: List<Web3TransactionItem> = emptyList()
     private var onClick: (Int) -> Unit = {}
+    private var onTokenClick: (Int) -> Unit = {}
 
     fun submitList(newItems: List<Web3TransactionItem>) {
         items = newItems
@@ -259,12 +263,17 @@ private class Web3TransactionListAdapter(
         this.onClick = onClick
     }
 
+    fun updateOnTokenClick(onTokenClick: (Int) -> Unit) {
+        this.onTokenClick = onTokenClick
+    }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Web3TransactionHolder {
         val binding = ItemWeb3TransactionsBinding.inflate(LayoutInflater.from(parent.context), parent, false)
         return Web3TransactionHolder(binding, compact, compactAvatarStartMargin)
     }
 
     override fun onBindViewHolder(holder: Web3TransactionHolder, position: Int) {
+        holder.onTokenClick = { onTokenClick(position) }
         holder.bind(items[position])
         holder.itemView.setOnClickListener { onClick(position) }
     }
@@ -292,6 +301,7 @@ private fun WalletHomeItemColumn(
 @Composable
 fun PrivacyWalletTokenItem(
     token: TokenItem,
+    isEarn: Boolean = false,
     onClick: () -> Unit,
 ) {
     WalletTokenItemLayout(
@@ -303,6 +313,7 @@ fun PrivacyWalletTokenItem(
         amountFontSize = 22.sp,
         symbol = token.symbol,
         fiatValue = "≈ ${Fiats.getSymbol()}${token.fiat().numberFormat2()}",
+        showEarn = isEarn,
         price = tokenPriceText(token.priceUsd, token.priceFiat()),
         change = token.changeUsd.toBigDecimalOrNull()
             ?.multiply(BigDecimal(100))
@@ -326,6 +337,7 @@ fun Web3WalletTokenItem(
         amountFontSize = 22.sp,
         symbol = token.symbol,
         fiatValue = "≈ ${Fiats.getSymbol()}${token.fiat().numberFormat2()}",
+        showEarn = false,
         price = tokenPriceText(token.priceUsd, token.priceFiat()),
         change = token.changeUsd.toBigDecimalOrNull()?.let { "${it.numberFormat2()}%" },
         isRising = token.changeUsd.toBigDecimalOrNull()?.let { it >= BigDecimal.ZERO },
@@ -343,6 +355,7 @@ private fun WalletTokenItemLayout(
     amountFontSize: TextUnit,
     symbol: String,
     fiatValue: String,
+    showEarn: Boolean,
     price: String?,
     change: String?,
     isRising: Boolean?,
@@ -353,10 +366,10 @@ private fun WalletTokenItemLayout(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TokenIcon(
+        WalletAssetIcon(
             iconUrl = iconUrl,
             chainIconUrl = chainIconUrl,
             collectionHash = collectionHash,
@@ -401,16 +414,36 @@ private fun WalletTokenItemLayout(
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = fiatValue,
-                color = MixinAppTheme.colors.textAssist,
-                fontSize = 12.sp,
-                lineHeight = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = noFontPaddingTextStyle(),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.offset(y = (-2).dp),
-            )
+            ) {
+                Text(
+                    text = fiatValue,
+                    color = MixinAppTheme.colors.textAssist,
+                    fontSize = 12.sp,
+                    lineHeight = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = noFontPaddingTextStyle(),
+                )
+                if (showEarn) {
+                    Text(
+                        text = " · ",
+                        color = MixinAppTheme.colors.textAssist,
+                        fontSize = 12.sp,
+                        lineHeight = 12.sp,
+                        style = noFontPaddingTextStyle(),
+                    )
+                    Text(
+                        text = stringResource(R.string.Earn),
+                        color = MixinAppTheme.colors.accent,
+                        fontSize = 12.sp,
+                        lineHeight = 12.sp,
+                        style = noFontPaddingTextStyle(),
+                    )
+                }
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         TokenPriceColumn(
@@ -582,7 +615,7 @@ private fun WalletTransactionRow(
             .fillMaxWidth()
             .clip(CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoilImage(
@@ -634,17 +667,19 @@ private fun WalletTransactionRow(
 }
 
 @Composable
-private fun TokenIcon(
+internal fun WalletAssetIcon(
     iconUrl: String?,
     chainIconUrl: String?,
     collectionHash: String?,
+    size: Dp = 42.dp,
+    chainBadgeSize: Dp = 14.dp,
 ) {
-    Box(modifier = Modifier.size(42.dp)) {
+    Box(modifier = Modifier.size(size)) {
         CoilImage(
             model = iconUrl,
             placeholder = R.drawable.ic_avatar_place_holder,
             modifier = Modifier
-                .size(42.dp)
+                .size(size)
                 .clip(CircleShape),
             contentScale = ContentScale.Crop,
         )
@@ -653,7 +688,7 @@ private fun TokenIcon(
                 model = chainIconUrl,
                 placeholder = R.drawable.ic_avatar_place_holder,
                 modifier = Modifier
-                    .size(14.dp)
+                    .size(chainBadgeSize)
                     .align(Alignment.BottomStart)
                     .offset(x = (-1).dp, y = 1.dp)
                     .clip(CircleShape)

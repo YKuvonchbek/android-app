@@ -34,13 +34,15 @@ import one.mixin.android.ui.home.MainActivity
 import one.mixin.android.ui.home.web3.market.MarketListEntry
 import one.mixin.android.ui.home.web3.market.MarketPage
 import one.mixin.android.ui.home.web3.market.MarketPageViewModel
+import one.mixin.android.ui.home.web3.market.MarketSearchFragment
 import one.mixin.android.ui.home.web3.market.MarketTopTab
 import one.mixin.android.ui.home.web3.trade.perps.PerpsActivity
-import one.mixin.android.ui.search.SearchExploreFragment
 import one.mixin.android.ui.setting.SettingActivity
 import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.ui.wallet.WalletActivity.Destination
+import one.mixin.android.ui.wallet.openWalletHomeBannerAction
 import one.mixin.android.util.analytics.AnalyticsTracker
+import one.mixin.android.util.analytics.AnalyticsTracker.TradeSource
 import one.mixin.android.util.rxpermission.RxPermissions
 
 @AndroidEntryPoint
@@ -99,6 +101,13 @@ class MarketFragment : Web3Fragment() {
                         onFavorite = viewModel::toggleFavorite,
                         onAddRecommendations = viewModel::addRecommendations,
                         onEntryClick = { entry -> openMarket(entry, state.selectedTopTab) },
+                        onBannerClick = { banner ->
+                            openBanner(banner.actionUrl, banner.trackingKey, banner.placement, AnalyticsTracker.AdBannerSource.BACKGROUND)
+                        },
+                        onBannerActionClick = { banner, action ->
+                            openBanner(action.action, banner.trackingKey, banner.placement, AnalyticsTracker.AdBannerSource.BUTTON)
+                        },
+                        onBannerClose = viewModel::closeBanner,
                     )
                 }
             }
@@ -136,11 +145,19 @@ class MarketFragment : Web3Fragment() {
         }
     }
 
+    private fun openBanner(url: String?, trackingKey: String, placement: String, source: String) {
+        if (url.isNullOrBlank()) return
+        AnalyticsTracker.trackAdBanner(trackingKey, placement, source)
+        openWalletHomeBannerAction(url, TradeSource.MARKET_BANNER, AnalyticsTracker.PerpsSource.MARKET_BANNER) {
+            MainActivity.showWallet(requireContext(), buy = true, buySource = TradeSource.MARKET_BANNER)
+        }
+    }
+
     private fun showSearch() {
         activity?.addFragment(
             this,
-            SearchExploreFragment.newInstance(true),
-            SearchExploreFragment.TAG,
+            MarketSearchFragment(),
+            MarketSearchFragment.TAG,
             id = R.id.internal_container,
         )
     }

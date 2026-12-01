@@ -32,7 +32,6 @@ import one.mixin.android.extension.navigate
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.numberFormatCompact
-import one.mixin.android.extension.priceFormat2
 import one.mixin.android.extension.putString
 import one.mixin.android.extension.setQuoteText
 import one.mixin.android.extension.setQuoteTextWithBackgroud
@@ -51,7 +50,6 @@ import one.mixin.android.ui.home.web3.trade.perps.PerpsActivity
 import one.mixin.android.ui.home.web3.trade.perps.PerpetualViewModel
 import one.mixin.android.ui.wallet.alert.AlertFragment
 import one.mixin.android.ui.wallet.alert.AlertFragment.Companion.ARGS_COIN
-import one.mixin.android.ui.wallet.alert.AlertFragment.Companion.ARGS_GO_ALERT
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeSource
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeWallet
@@ -111,7 +109,7 @@ class MarketDetailsFragment : BaseFragment(R.layout.fragment_details_market) {
         )
         binding.apply {
             titleView.apply {
-                setSubTitle(marketItem.symbol, marketItem.name)
+                setSubTitle(marketItem.symbol, null)
                 leftIb.setOnClickListener { activity?.onBackPressedDispatcher?.onBackPressed() }
                 rightExtraIb.isVisible = true
                 rightExtraIb.setMarketFavoriteIcon(marketItem.isFavored == true)
@@ -237,14 +235,12 @@ class MarketDetailsFragment : BaseFragment(R.layout.fragment_details_market) {
                                     }
                                     view.navigate(R.id.action_market_details_to_alert, Bundle().apply {
                                         putParcelable(ARGS_COIN, coinItem)
-                                        putBoolean(ARGS_GO_ALERT, !exist)
                                         putString(AlertFragment.ARGS_SOURCE, AnalyticsTracker.MarketSource.MARKET_DETAIL)
                                     })
                                 }
                             } else {
                                 view.navigate(R.id.action_market_details_to_alert, Bundle().apply {
                                     putParcelable(ARGS_COIN, coinItem)
-                                    putBoolean(ARGS_GO_ALERT, !exist)
                                     putString(AlertFragment.ARGS_SOURCE, AnalyticsTracker.MarketSource.MARKET_DETAIL)
                                 })
                             }
@@ -256,11 +252,11 @@ class MarketDetailsFragment : BaseFragment(R.layout.fragment_details_market) {
             }
 
             if (marketItem.coinId.isBlank()) {
-                assetRank.isVisible = false
                 titleView.rightExtraIb.isVisible = false
             }
             assetSymbol.text = marketItem.symbol
             assetName.text = marketItem.name
+            bindAssetRank(marketItem.marketCapRank)
             nameTitle.text = getString(R.string.Name).uppercase()
             symbolTitle.text = getString(R.string.Symbol).uppercase()
             marketCapTitle.text = getString(R.string.Market_Cap).uppercase()
@@ -270,7 +266,6 @@ class MarketDetailsFragment : BaseFragment(R.layout.fragment_details_market) {
             allTimeHighTitle.text = getString(R.string.All_Time_High).uppercase()
             marketCapStatsTitle.text = getString(R.string.Market_Cap).uppercase()
             marketVolUTitle.text = getString(R.string.vol_24h).uppercase()
-            riseTitle.text = getString(R.string.hours_count_short, 24)
             radio1d.text = getString(R.string.days_count_short, 1)
             radio1w.text = getString(R.string.weeks_count_short, 1)
             radio1m.text = getString(R.string.months_count_short, 1)
@@ -348,11 +343,11 @@ class MarketDetailsFragment : BaseFragment(R.layout.fragment_details_market) {
                 loadBalance(info)
                 setupPerpsAction(info)
                 binding.apply {
-                    assetRank.isVisible = true
                     titleView.rightExtraIb.isVisible = true
                     assetSymbol.text = info.symbol
                     assetName.text = info.name
-                    assetRank.text = "#${info.marketCapRank}"
+                    titleView.setSubTitle(info.symbol, null)
+                    bindAssetRank(info.marketCapRank)
                     currentPrice = priceFormat(info.currentPrice)
                     priceValue.text = currentPrice
                     marketHigh.text = priceFormat(info.high24h)
@@ -521,8 +516,6 @@ class MarketDetailsFragment : BaseFragment(R.layout.fragment_details_market) {
 
     @SuppressLint("SetTextI18n")
     private fun loadBalance(marketItem: MarketItem) {
-        val changeUsd = BigDecimal(marketItem.priceChange24h)
-        val isPositive = changeUsd >= BigDecimal.ZERO
         binding.apply {
             viewLifecycleOwner.lifecycleScope.launch(CoroutineExceptionHandler { _, error ->
                 Timber.e(error)
@@ -551,15 +544,6 @@ class MarketDetailsFragment : BaseFragment(R.layout.fragment_details_market) {
                     }
                     priceRise.visibility = VISIBLE
                     currentRise = "${(BigDecimal(marketItem.priceChangePercentage24H)).numberFormat2()}%"
-                    if (balances != BigDecimal.ZERO && marketItem.priceChangePercentage24H.isNotEmpty()) {
-                        val change = changeUsd.multiply(balances).multiply(BigDecimal(Fiats.getRate()))
-                        balanceChange.setQuoteText("${if (change >= BigDecimal.ZERO) "+" else "-"}${Fiats.getSymbol()}${change.priceFormat2().replace("-", "")} ($currentRise)", isPositive)
-                        riseTitle.isVisible = true
-                    } else {
-                        balanceChange.setTextColor(requireContext().colorAttr(R.attr.text_assist))
-                        balanceChange.text = "0.00%"
-                        riseTitle.isVisible = false
-                    }
                     priceRise.setQuoteTextWithBackgroud(currentRise, !marketItem.priceChangePercentage24H.startsWith("-"))
                     balanceRl.setOnClickListener {
                         lifecycleScope.launch {
@@ -610,6 +594,13 @@ class MarketDetailsFragment : BaseFragment(R.layout.fragment_details_market) {
                 }
             }
         }
+    }
+
+    private fun bindAssetRank(rank: String) {
+        val normalizedRank = rank.trim()
+        val isValid = normalizedRank.toLongOrNull()?.let { it > 0 } == true
+        binding.assetRank.isVisible = isValid
+        binding.assetRank.text = if (isValid) "#$normalizedRank" else ""
     }
 
     private fun capFormat(vol: String, rate: BigDecimal, symbol: String): String {

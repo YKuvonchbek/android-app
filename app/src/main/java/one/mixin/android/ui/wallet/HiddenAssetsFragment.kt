@@ -85,7 +85,7 @@ class HiddenAssetsFragment : BaseFragment(R.layout.fragment_hidden_assets), Head
                                             (this.view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text))
                                                 .setTextColor(ContextCompat.getColor(requireContext(), R.color.white))
                                         }.apply {
-                                            snackbar?.config(anchorView.context)
+                                            config(anchorView.context)
                                         }
                                 snackbar?.show()
                                 distance = 0
@@ -120,6 +120,19 @@ class HiddenAssetsFragment : BaseFragment(R.layout.fragment_hidden_assets), Head
                     assetsAdapter.setAssetList(it)
                 } else {
                     assetsVa.displayedChild = POS_EMPTY
+                }
+            }
+        }
+        refreshEarnAssetIds()
+    }
+
+    private fun refreshEarnAssetIds() {
+        lifecycleScope.launch {
+            runCatching {
+                walletViewModel.earnAccounts()
+            }.onSuccess { response ->
+                if (response.isSuccess) {
+                    assetsAdapter.updateEarnAssetIds(response.data.orEmpty().map { it.assetId }.toSet())
                 }
             }
         }

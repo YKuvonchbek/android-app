@@ -2,6 +2,7 @@ package one.mixin.android.ui.wallet
 
 import one.mixin.android.db.web3.vo.Web3TransactionItem
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.Test
 
@@ -38,6 +39,27 @@ class Web3PendingFeeTest {
 
         assertEquals("0.0001", transaction.displayFeeAmount())
         assertEquals("ETH", transaction.displayFeeSymbol())
+    }
+
+    @Test
+    fun zeroSponsorFeeIsPreferredForDisplay() {
+        val transaction = transactionItem(
+            fee = "0.0001",
+            sponsorFeeAmount = "0",
+            chainSymbol = "ETH",
+            sponsorFeeAssetSymbol = "USDT",
+        )
+
+        assertEquals("0", transaction.displayFeeAmount())
+        assertEquals("USDT", transaction.displayFeeSymbol())
+        assertTrue(transaction.hasSponsorFee())
+
+        for (assetId in listOf(null, "", " ")) {
+            val withoutSponsorAsset = transaction.copy(sponsorFeeAssetId = assetId)
+            assertFalse(withoutSponsorAsset.hasSponsorFee())
+            assertEquals("0.0001", withoutSponsorAsset.displayFeeAmount())
+            assertEquals("ETH", withoutSponsorAsset.displayFeeSymbol())
+        }
     }
 
     private fun transactionItem(

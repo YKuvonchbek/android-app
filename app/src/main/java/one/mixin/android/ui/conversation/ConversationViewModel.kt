@@ -28,6 +28,7 @@ import one.mixin.android.api.request.ParticipantRequest
 import one.mixin.android.api.request.RelationshipRequest
 import one.mixin.android.api.request.StickerAddRequest
 import one.mixin.android.db.MixinDatabase
+import one.mixin.android.db.fetcher.MessageFetcher
 import one.mixin.android.extension.copyFromInputStream
 import one.mixin.android.extension.createAudioTemp
 import one.mixin.android.extension.deserialize
@@ -119,10 +120,11 @@ class ConversationViewModel
         private val userRepository: UserRepository,
         private val jobManager: MixinJobManager,
         private val tokenRepository: TokenRepository,
-        private val accountRepository: AccountRepository,
-        private val messenger: SendMessageHelper,
-        private val cleanMessageHelper: CleanMessageHelper,
-    ) : ViewModel() {
+    private val accountRepository: AccountRepository,
+    private val messenger: SendMessageHelper,
+    private val cleanMessageHelper: CleanMessageHelper,
+    private val messageFetcher: MessageFetcher,
+) : ViewModel() {
         suspend fun indexUnread(conversationId: String) =
             conversationRepository.indexUnread(conversationId) ?: 0
 
@@ -133,6 +135,11 @@ class ConversationViewModel
             conversationRepository.findFirstUnreadMessageId(conversationId, offset)
 
         suspend fun getConversationDraftById(id: String): String? = conversationRepository.getConversationDraftById(id)
+
+        suspend fun findMessageItemById(
+            conversationId: String,
+            messageId: String,
+        ): MessageItem? = conversationRepository.findMessageItemById(conversationId, messageId)
 
         fun getConversationInfoById(
             id: String,
@@ -145,7 +152,10 @@ class ConversationViewModel
                 conversationRepository.getConversation(id)
             }
 
-        fun findUserById(conversationId: String): LiveData<User> =
+        fun observeConversation(id: String) =
+            conversationRepository.getConversationById(id)
+
+        fun findUserById(conversationId: String): LiveData<User?> =
             userRepository.findUserById(conversationId)
 
         fun sendTextMessage(
@@ -376,6 +386,9 @@ class ConversationViewModel
         fun updateRelationship(request: RelationshipRequest) {
             jobManager.addJobInBackground(UpdateRelationshipJob(request))
         }
+
+        fun observeParticipantRole(conversationId: String, userId: String) =
+            conversationRepository.observeParticipantRole(conversationId, userId)
 
         fun observeParticipantsCount(conversationId: String) =
             conversationRepository.observeParticipantsCount(conversationId)
@@ -615,13 +628,28 @@ class ConversationViewModel
             jobManager.addJobInBackground(RefreshStickerAlbumJob())
         }
 
-        suspend fun findMessageIndex(
-            conversationId: String,
-            messageId: String,
-        ) =
-            conversationRepository.findMessageIndex(conversationId, messageId)
+    suspend fun findMessageIndex(
+        conversationId: String,
+        messageId: String,
+    ) =
+        conversationRepository.findMessageIndex(conversationId, messageId)
 
-        private fun createReadSessionMessage(
+    suspend fun initMessagesAtDate(
+        conversationId: String,
+        createdAt: String,
+    ) = messageFetcher.initMessagesAtDate(conversationId, createdAt)
+
+    suspend fun initMessagesAtPosition(
+        conversationId: String,
+        index: Int,
+    ) = messageFetcher.initMessagesAtPosition(conversationId, index)
+
+    suspend fun initMessagesAtPercent(
+        conversationId: String,
+        percent: Float,
+    ) = messageFetcher.initMessagesAtPercent(conversationId, percent)
+
+    private fun createReadSessionMessage(
             list: List<MessageMinimal>,
             conversationId: String,
         ) {
@@ -638,22 +666,16 @@ class ConversationViewModel
             }
         }
 
-        fun trendingGifs(
+        suspend fun trendingGifs(
             limit: Int,
             offset: Int,
-        ): Observable<List<Gif>> =
-            accountRepository.trendingGifs(limit, offset).map { it.data }
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
+        ): List<Gif> = accountRepository.trendingGifs(limit, offset).data
 
-        fun searchGifs(
+        suspend fun searchGifs(
             query: String,
             limit: Int,
             offset: Int,
-        ): Observable<List<Gif>> =
-            accountRepository.searchGifs(query, limit, offset).map { it.data }
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
+        ): List<Gif> = accountRepository.searchGifs(query, limit, offset).data
 
         fun observeAddress(addressId: String) = tokenRepository.observeAddress(addressId)
 
@@ -840,10 +862,10 @@ class ConversationViewModel
                     }
                 } else if (selectItem.userId != null) {
                     userRepository.findForwardUserById(selectItem.userId)?.let { user ->
-                        val conversation = conversationRepository.findContactConversationByOwnerId(user.userId)
+                        val conversationId = generateConversationId(Session.getAccountId()!!, user.userId)
+                        val conversation = conversationRepository.getConversation(conversationId)
                         if (conversation == null) {
                             val createdAt = nowInUtc()
-                            val conversationId = generateConversationId(Session.getAccountId()!!, user.userId)
                             val participants =
                                 arrayListOf(
                                     Participant(conversationId, Session.getAccountId()!!, "", createdAt),

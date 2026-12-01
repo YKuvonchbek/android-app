@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/root"
     android:layout_width="match_parent"
@@ -68,6 +69,7 @@
                 android:orientation="vertical">
 
                 <LinearLayout
+                    android:id="@+id/market_cover"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card_top"
@@ -104,34 +106,51 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content">
 
-                            <TextView
-                                android:id="@+id/asset_symbol"
-                                android:layout_width="wrap_content"
+                            <FrameLayout
+                                android:id="@+id/asset_title"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:includeFontPadding="false"
-                                android:textColor="?attr/text_minor"
-                                android:textSize="14sp"
-                                tools:text="BTC" />
+                                android:layout_toStartOf="@id/icon"
+                                android:layout_marginEnd="12dp">
+                                <LinearLayout
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+                                    <TextView
+                                        android:id="@+id/asset_symbol"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:maxLines="1"
+                                        android:ellipsize="end"
+                                        app:autoSizeTextType="uniform"
+                                        app:autoSizeMinTextSize="8dp"
+                                        app:autoSizeMaxTextSize="14dp"
+                                        app:autoSizeStepGranularity="1dp"
+                                        android:includeFontPadding="false"
+                                        android:textColor="?attr/text_minor"
+                                        android:textSize="14dp"
+                                        tools:text="BTC" />
 
-                            <TextView
-                                android:id="@+id/asset_rank"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignTop="@id/asset_symbol"
-                                android:layout_alignBottom="@id/asset_symbol"
-                                android:layout_marginStart="4dp"
-                                android:layout_toEndOf="@id/asset_symbol"
-                                android:background="@drawable/bg_rank_round_6dp"
-                                android:includeFontPadding="false"
-                                android:paddingStart="4dp"
-                                android:paddingTop="1dp"
-                                android:paddingEnd="4dp"
-                                android:paddingBottom="1dp"
-                                android:textColor="?attr/text_assist"
-                                android:textFontWeight="500"
-                                android:textSize="12sp"
-                                tools:targetApi="p"
-                                tools:text="#1" />
+                                    <TextView
+                                        android:id="@+id/asset_rank"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="4dp"
+                                        android:background="@drawable/bg_rank_round_6dp"
+                                        android:includeFontPadding="false"
+                                        android:paddingStart="4dp"
+                                        android:paddingTop="1dp"
+                                        android:paddingEnd="4dp"
+                                        android:paddingBottom="1dp"
+                                        android:textColor="?attr/text_assist"
+                                        android:textFontWeight="500"
+                                        android:textSize="12dp"
+                                        tools:targetApi="p"
+                                        tools:text="#1" />
+                                </LinearLayout>
+                            </FrameLayout>
 
                             <one.mixin.android.widget.BadgeCircleImageView
                                 android:id="@+id/icon"
@@ -141,15 +160,23 @@
 
                             <TextView
                                 android:id="@+id/price_value"
-                                android:layout_width="wrap_content"
+                                android:layout_width="match_parent"
+                                android:layout_toStartOf="@id/icon"
+                                android:layout_marginEnd="12dp"
+                                android:maxLines="1"
+                                android:ellipsize="end"
+                                app:autoSizeTextType="uniform"
+                                app:autoSizeMinTextSize="12dp"
+                                app:autoSizeMaxTextSize="22dp"
+                                app:autoSizeStepGranularity="1dp"
                                 android:layout_height="wrap_content"
-                                android:layout_below="@id/asset_symbol"
+                                android:layout_below="@id/asset_title"
                                 android:layout_marginTop="8dp"
                                 android:includeFontPadding="false"
                                 android:text="@string/NA"
                                 android:textColor="?attr/text_minor"
                                 android:textFontWeight="600"
-                                android:textSize="22sp"
+                                android:textSize="22dp"
                                 tools:targetApi="p" />
 
                             <TextView
@@ -167,7 +194,7 @@
                                 android:text="0.00%"
                                 android:textColor="?attr/bg_white"
                                 android:textFontWeight="600"
-                                android:textSize="14sp"
+                                android:textSize="14dp"
                                 tools:targetApi="p" />
                         </RelativeLayout>
 
@@ -184,14 +211,6 @@
                                 android:layout_height="match_parent"
                                 android:visibility="gone" />
 
-                            <ProgressBar
-                                android:id="@+id/share_card_loading"
-                                style="?android:attr/progressBarStyleLarge"
-                                android:layout_width="48dp"
-                                android:layout_height="48dp"
-                                android:layout_gravity="center"
-                                android:visibility="gone"
-                                tools:visibility="visible" />
                         </FrameLayout>
 
                     </RelativeLayout>
@@ -222,7 +241,7 @@
                             android:includeFontPadding="false"
                             android:text="@string/Mixin"
                             android:textColor="@color/white"
-                            android:textSize="16sp"
+                            android:textSize="16dp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -234,7 +253,7 @@
                             android:includeFontPadding="false"
                             android:text="@string/share_desc"
                             android:textColor="@color/white"
-                            android:textSize="12sp" />
+                            android:textSize="12dp" />
                     </LinearLayout>
 
                     <FrameLayout
@@ -260,6 +279,29 @@
                     </FrameLayout>
                 </RelativeLayout>
             </LinearLayout>
+            <FrameLayout
+                android:id="@+id/share_card_loading"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_round_8_solid_dark_gray"
+                android:backgroundTint="@color/black_20"
+                android:visibility="gone">
+
+                <FrameLayout
+                    android:layout_width="64dp"
+                    android:layout_height="64dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/bg_round_8_solid_dark_gray"
+                    android:backgroundTint="?attr/bg_white">
+
+                    <ProgressBar
+                        style="?android:attr/progressBarStyleLarge"
+                        android:theme="@style/AppTheme.WalletBlue"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_gravity="center" />
+                </FrameLayout>
+            </FrameLayout>
         </FrameLayout>
 
         <LinearLayout
@@ -315,11 +357,8 @@
                 android:src="@drawable/ic_watch_arrow" />
         </LinearLayout>
     </LinearLayout>
-
-    <Space
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
+        </LinearLayout>
+    </ScrollView>
 
     <LinearLayout
         android:id="@+id/bottom"
@@ -400,6 +439,4 @@
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
-        </LinearLayout>
-    </ScrollView>
 </LinearLayout>

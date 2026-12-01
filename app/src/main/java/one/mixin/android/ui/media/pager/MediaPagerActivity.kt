@@ -12,6 +12,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
@@ -26,12 +28,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.webkit.MimeTypeMap
 import android.widget.ImageView
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.view.ContextThemeWrapper
-import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.net.toFile
 import androidx.core.view.doOnPreDraw
@@ -39,9 +41,8 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.paging.PagedList
+import androidx.paging.PagingData
 import androidx.viewpager2.widget.ViewPager2
-import coil3.annotation.ExperimentalCoilApi
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -57,18 +58,23 @@ import one.mixin.android.databinding.ViewDragImageBottomBinding
 import one.mixin.android.databinding.ViewDragVideoBottomBinding
 import one.mixin.android.extension.backgroundDrawable
 import one.mixin.android.extension.checkInlinePermissions
+import one.mixin.android.extension.copy
 import one.mixin.android.extension.copyFromInputStream
 import one.mixin.android.extension.createGifTemp
 import one.mixin.android.extension.createImageTemp
 import one.mixin.android.extension.createPngTemp
+import one.mixin.android.extension.createWebpTemp
 import one.mixin.android.extension.fadeOut
+import one.mixin.android.extension.getImageCachePath
 import one.mixin.android.extension.getParcelableExtraCompat
 import one.mixin.android.extension.getPublicPicturePath
 import one.mixin.android.extension.isAutoRotate
+import one.mixin.android.extension.isCompactWindow
 import one.mixin.android.extension.isLandscape
 import one.mixin.android.extension.openAsUrlOrQrScan
 import one.mixin.android.extension.openPermissionSetting
-import one.mixin.android.extension.realSize
+import one.mixin.android.extension.windowHeight
+import one.mixin.android.extension.windowWidth
 import one.mixin.android.extension.shareMedia
 import one.mixin.android.extension.statusBarHeight
 import one.mixin.android.extension.supportsPie
@@ -85,9 +91,9 @@ import one.mixin.android.util.AnimationProperties
 import one.mixin.android.util.SensorOrientationChangeNotifier
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.util.VideoPlayer
+import one.mixin.android.util.image.withDiskCacheFile
 import one.mixin.android.util.reportEvent
 import one.mixin.android.util.rxpermission.RxPermissions
-import one.mixin.android.vo.FixedMessageDataSource
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.absolutePath
@@ -259,7 +265,8 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
 
     @Synchronized
     private fun changeOrientation(orientation: Int) {
-        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.O) {
+        // Large screens and multi-window ignore orientation requests, so keep following the window
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.O || isInMultiWindowMode || !isCompactWindow()) {
             return
         }
 
@@ -290,22 +297,9 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
                 } else {
                     viewModel.getMediaMessage(conversationId, messageId) ?: return@launch
                 }
-            val pagedConfig =
-                PagedList.Config.Builder()
-                    .setInitialLoadSizeHint(1)
-                    .setPageSize(1)
-                    .build()
-            val pagedList =
-                PagedList.Builder(
-                    FixedMessageDataSource(listOf(messageItem), 1),
-                    pagedConfig,
-                ).setNotifyExecutor(ArchTaskExecutor.getMainThreadExecutor())
-                    .setFetchExecutor(ArchTaskExecutor.getIOThreadExecutor())
-                    .build()
             adapter.initialPos = initialIndex
-            adapter.submitList(pagedList) {
-                observeAllDataSource()
-            }
+            adapter.submitData(lifecycle, PagingData.from(listOf(messageItem)))
+            observeAllDataSource()
             if (messageItem.isVideo() || messageItem.isLive()) {
                 checkPip()
                 messageItem.loadVideoOrLive {
@@ -318,38 +312,39 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
         lifecycleScope.launch {
             val excludeLive = mediaSource == MediaSource.SharedMedia
             initialIndex = viewModel.indexMediaMessages(conversationId, messageId, excludeLive)
+            adapter.addOnPagesUpdatedListener {
+                positionInitialItem(excludeLive)
+            }
             viewModel.getMediaMessages(conversationId, initialIndex, excludeLive)
                 .observe(
                     this@MediaPagerActivity,
                 ) {
-                    if (it.isEmpty()) return@observe
-                    adapter.submitList(it) {
-                        if (firstLoad) {
-                            runCatching {
-                                adapter.initialPos = initialIndex
-                                it.loadAround(initialIndex)
-                                if (excludeLive) {
-                                    binding.viewPager.setCurrentItem(initialIndex, false)
-                                } else if (it.getOrNull(initialIndex)?.messageId == messageId) { // Only change when data is same
-                                    binding.viewPager.setCurrentItem(initialIndex, false)
-                                } else {
-                                    lifecycleScope.launch {
-                                        val total = viewModel.countIndexMediaMessages(conversationId, excludeLive)
-                                        reportEvent("Initial index not found，conversationId: $conversationId，messageId: $messageId, initialIndex: $initialIndex, total: $total")
-                                    }
-                                }
-                            }.onFailure {
-                                lifecycleScope.launch {
-                                    val total = viewModel.countIndexMediaMessages(conversationId, excludeLive)
-                                    reportEvent("${it.message}，conversationId: $conversationId，messageId: $messageId, initialIndex: $initialIndex, total: $total")
-                                }
-                            }
-                            checkOrientation()
-                            firstLoad = false
-                        }
-                    }
+                    adapter.submitData(lifecycle, it)
                 }
         }
+
+    private fun positionInitialItem(excludeLive: Boolean) {
+        if (!firstLoad || adapter.itemCount <= initialIndex) return
+        runCatching {
+            adapter.initialPos = initialIndex
+            val item = adapter.peek(initialIndex) ?: return
+            if (excludeLive || item.messageId == messageId) {
+                binding.viewPager.setCurrentItem(initialIndex, false)
+            } else {
+                lifecycleScope.launch {
+                    val total = viewModel.countIndexMediaMessages(conversationId, excludeLive)
+                    reportEvent("Initial index not found，conversationId: $conversationId，messageId: $messageId, initialIndex: $initialIndex, total: $total")
+                }
+            }
+        }.onFailure {
+            lifecycleScope.launch {
+                val total = viewModel.countIndexMediaMessages(conversationId, excludeLive)
+                reportEvent("${it.message}，conversationId: $conversationId，messageId: $messageId, initialIndex: $initialIndex, total: $total")
+            }
+        }
+        checkOrientation()
+        firstLoad = false
+    }
 
     private fun checkPip() {
         if (pipVideoView.shown) {
@@ -448,7 +443,7 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
         }
         binding.shareImage.setOnClickListener {
             lifecycleScope.launch {
-                val file = withContext(Dispatchers.IO) { resolveLocalFile(item) }
+                val file = withContext(Dispatchers.IO) { resolveLocalFile(item, reencodeUnsupported = true) }
                 if (file != null && file.exists()) {
                     shareMedia(false, Uri.fromFile(file).toString())
                 } else {
@@ -465,8 +460,10 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
         bottomSheet.show()
     }
 
-    @OptIn(ExperimentalCoilApi::class)
-    private suspend fun resolveLocalFile(item: MessageItem): File? {
+    private suspend fun resolveLocalFile(
+        item: MessageItem,
+        reencodeUnsupported: Boolean,
+    ): File? {
         val coverUrl = item.appCardMediaCoverUrl()
         if (coverUrl != null) {
             return try {
@@ -475,7 +472,32 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
                 if (result !is SuccessResult) {
                     null
                 } else {
-                    loader.diskCache?.openSnapshot(coverUrl)?.data?.toFile()
+                    loader.withDiskCacheFile(result) { cachedFile ->
+                        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(cachedFile.absolutePath, options)
+                        val suffix =
+                            when {
+                                options.outMimeType == MimeType.JPEG.toString() -> ".jpg"
+                                options.outMimeType == MimeType.GIF.toString() -> ".gif"
+                                options.outMimeType == MimeType.WEBP.toString() && !reencodeUnsupported -> ".webp"
+                                else -> ".png"
+                            }
+                        val destination = createAppCardCoverCacheFile(suffix)
+                        try {
+                            if (suffix != ".png" || options.outMimeType == MimeType.PNG.toString()) {
+                                cachedFile.copy(destination)
+                            } else {
+                                // Formats like WebP are not accepted as image messages, re-encode to PNG
+                                val bitmap = requireNotNull(BitmapFactory.decodeFile(cachedFile.absolutePath))
+                                destination.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                                bitmap.recycle()
+                            }
+                            destination
+                        } catch (e: Exception) {
+                            destination.delete()
+                            throw e
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 null
@@ -485,18 +507,27 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
         return Uri.parse(path).toFile()
     }
 
+    private fun createAppCardCoverCacheFile(suffix: String): File {
+        val directory = File(getImageCachePath(), APP_CARD_COVER_CACHE_DIR)
+        directory.mkdirs()
+        val expiration = System.currentTimeMillis() - APP_CARD_COVER_CACHE_MAX_AGE
+        directory.listFiles()?.filter { it.lastModified() < expiration }?.forEach { it.delete() }
+        return File.createTempFile("cover-", suffix, directory)
+    }
+
     private fun save(item: MessageItem) {
         lifecycleScope.launch(Dispatchers.IO) {
-            val file = resolveLocalFile(item)
+            val file = resolveLocalFile(item, reencodeUnsupported = false)
             if (file == null || !file.exists()) {
                 withContext(Dispatchers.Main) {
                     toast(R.string.Save_failure)
                 }
                 return@launch
             }
+            val mimeType = item.mediaMimeType ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension)
             val outFile =
                 when {
-                    item.mediaMimeType.equals(
+                    mimeType.equals(
                         MimeType.GIF.toString(),
                         true,
                     ) ->
@@ -505,9 +536,15 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
                                 false,
                             )
 
-                    item.mediaMimeType.equals(MimeType.PNG.toString()) ->
+                    mimeType.equals(MimeType.PNG.toString()) ->
                         this@MediaPagerActivity.getPublicPicturePath()
                             .createPngTemp(
+                                false,
+                            )
+
+                    mimeType.equals(MimeType.WEBP.toString()) ->
+                        this@MediaPagerActivity.getPublicPicturePath()
+                            .createWebpTemp(
                                 false,
                             )
 
@@ -517,7 +554,13 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
                                 noMedia = false,
                             )
                 }
-            outFile.copyFromInputStream(FileInputStream(file))
+            try {
+                outFile.copyFromInputStream(FileInputStream(file))
+            } finally {
+                if (item.appCardMediaCoverUrl() != null) {
+                    file.delete()
+                }
+            }
             MediaScannerConnection.scanFile(
                 this@MediaPagerActivity,
                 arrayOf(outFile.toString()),
@@ -605,7 +648,7 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
         val rect = PipVideoView.getPipRect(videoAspectRatioLayout.aspectRatio)
         val isLandscape = isLandscape()
         if (isLandscape) {
-            val screenHeight = realSize().y
+            val screenHeight = windowHeight()
             if (rect.width > screenHeight) {
                 val ratio = rect.width / rect.height
                 rect.height = screenHeight / ratio
@@ -637,7 +680,7 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
                 videoAspectRatioLayout,
                 View.TRANSLATION_X,
                 rect.x - videoAspectRatioLayout.x -
-                    this.realSize().x * (1f - scale) / 2,
+                    windowWidth() * (1f - scale) / 2,
             ),
             ObjectAnimator.ofFloat(
                 videoAspectRatioLayout,
@@ -722,7 +765,7 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
 
     private fun getMessageItemByPosition(position: Int): MessageItem? =
         try {
-            adapter.currentList?.get(position)
+            adapter.peek(position)
         } catch (e: IndexOutOfBoundsException) {
             null
         }
@@ -957,6 +1000,8 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
         private const val MEDIA_SOURCE = "media_source"
         private const val INITIAL_ITEM = "initial_item"
         private const val ALPHA_MAX = 0xFF
+        private const val APP_CARD_COVER_CACHE_DIR = "AppCardCover"
+        private const val APP_CARD_COVER_CACHE_MAX_AGE = 24 * 60 * 60 * 1000L
         const val PREFIX = "media"
         const val PAGE_SIZE = 3
 

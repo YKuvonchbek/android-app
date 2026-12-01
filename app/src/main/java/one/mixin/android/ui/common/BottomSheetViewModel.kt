@@ -6,9 +6,6 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.reactivex.Observable
-import io.reactivex.android.schedulers.AndroidSchedulers
-import io.reactivex.schedulers.Schedulers
 import kernel.Kernel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -18,7 +15,6 @@ import one.mixin.android.Constants
 import one.mixin.android.Constants.ChainId.ETHEREUM_CHAIN_ID
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.Constants.MIXIN_FREE_FEE
-import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.api.MixinResponse
@@ -50,11 +46,11 @@ import one.mixin.android.api.response.TransactionResponse
 import one.mixin.android.api.response.getTransactionResult
 import one.mixin.android.api.response.perps.PerpsMarket
 import one.mixin.android.api.response.signature.SignatureAction
-import one.mixin.android.api.response.web3.ParsedTx
 import one.mixin.android.api.service.UtxoService
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.PinCipher
 import one.mixin.android.db.MixinDatabase
+import one.mixin.android.db.runInTransaction
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.Web3Wallet
 import one.mixin.android.extension.decodeBase64
@@ -179,8 +175,7 @@ class BottomSheetViewModel
                 accountRepository.searchCode(code)
             }
 
-        fun join(code: String): Observable<MixinResponse<ConversationResponse>> =
-            accountRepository.join(code).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
+        suspend fun join(code: String): MixinResponse<ConversationResponse> = accountRepository.join(code)
 
         fun refreshConversation(conversationId: String) {
             jobManager.addJobInBackground(RefreshConversationJob(conversationId))
@@ -1215,7 +1210,7 @@ class BottomSheetViewModel
 
         suspend fun simpleAssetItem(id: String) = tokenRepository.simpleAssetItem(id)
 
-        fun findUserById(id: String): LiveData<User> = userRepository.findUserById(id)
+        fun findUserById(id: String): LiveData<User?> = userRepository.findUserById(id)
 
         suspend fun suspendFindUserById(id: String) = userRepository.suspendFindUserById(id)
 
@@ -1255,10 +1250,7 @@ class BottomSheetViewModel
                 val request = ConversationRequest(conversationId, ConversationCategory.GROUP.name, duration = duration)
                 conversationRepo.muteSuspend(conversationId, request)
             } else {
-                var cid = conversationRepo.getConversationIdIfExistsSync(recipientId!!)
-                if (cid == null) {
-                    cid = generateConversationId(senderId!!, recipientId)
-                }
+                val cid = generateConversationId(senderId!!, recipientId!!)
                 val participantRequest = ParticipantRequest(recipientId, "")
                 val request =
                     ConversationRequest(
@@ -1333,6 +1325,11 @@ class BottomSheetViewModel
             )
         }
 
+        suspend fun updateGroupIcon(
+            conversationId: String,
+            iconBase64: String,
+        ) = conversationRepo.updateGroupIcon(conversationId, iconBase64)
+
         fun updateGroup(
             conversationId: String,
             name: String? = null,
@@ -1378,22 +1375,16 @@ class BottomSheetViewModel
             verificationId: String,
         ): MixinResponse<Account> = accountRepository.deactivate(pin, verificationId)
 
-        fun trendingGifs(
+        suspend fun trendingGifs(
             limit: Int,
             offset: Int,
-        ): Observable<List<Gif>> =
-            accountRepository.trendingGifs(limit, offset).map { it.data }
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
+        ): List<Gif> = accountRepository.trendingGifs(limit, offset).data
 
-        fun searchGifs(
+        suspend fun searchGifs(
             query: String,
             limit: Int,
             offset: Int,
-        ): Observable<List<Gif>> =
-            accountRepository.searchGifs(query, limit, offset).map { it.data }
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
+        ): List<Gif> = accountRepository.searchGifs(query, limit, offset).data
 
         suspend fun getLogoutTipBody(
             sessionId: String,
@@ -1566,8 +1557,7 @@ class BottomSheetViewModel
                 tokenRepository.insertSnapshot(snapshot)
             }
 
-        fun update(request: AccountUpdateRequest): Observable<MixinResponse<Account>> =
-            accountRepository.update(request).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
+        suspend fun update(request: AccountUpdateRequest): MixinResponse<Account> = accountRepository.update(request)
 
         fun insertUser(user: User) =
             viewModelScope.launch(Dispatchers.IO) {
@@ -1697,6 +1687,9 @@ class BottomSheetViewModel
                 val escapedQuery = query.trim().escapeSql()
                 tokenRepository.fuzzySearchAssetIgnoreAmount(escapedQuery)
             }
+
+        suspend fun getWeb3Address(walletId: String, chainId: String) =
+            web3Repository.getAddressesByChainId(walletId, chainId)
 
         suspend fun queryAsset(walletId: String?, query: String, web3: Boolean = false): List<TokenItem> =
             tokenRepository.queryAsset(walletId, query, web3)
@@ -1859,31 +1852,6 @@ class BottomSheetViewModel
                 val err = resp.error!!
                 // simulate RpcException
                 throw RpcException(err.code, err.description, err.toString())
-            }
-        }
-
-        suspend fun simulateWeb3Tx(tx: String, chainId: String, from: String?, to: String?): ParsedTx? {
-            var meet401 = false
-            var parsedTx: ParsedTx? = null
-            handleMixinResponse(
-                invokeNetwork = { tokenRepository.simulateWeb3Tx(Web3RawTransactionRequest(chainId, tx, from, to)) },
-                successBlock = { parsedTx = it.data },
-                failureBlock = {
-                    if (it.errorCode == ErrorHandler.SIMULATE_TRANSACTION_FAILED) {
-                        parsedTx = ParsedTx(code = ErrorHandler.SIMULATE_TRANSACTION_FAILED)
-                        return@handleMixinResponse true
-                    } else if (it.errorCode == 401) {
-                        meet401 = true
-                        return@handleMixinResponse true
-                    }
-                    return@handleMixinResponse false
-                }
-            )
-            if (parsedTx == null && meet401) {
-                userRepository.getBotPublicKey(ROUTE_BOT_USER_ID, true)
-                return simulateWeb3Tx(tx, chainId, from, to)
-            } else {
-                return parsedTx
             }
         }
 

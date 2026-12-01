@@ -1,9 +1,11 @@
 package one.mixin.android.ui.home.web3.market
 
 import android.content.SharedPreferences
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -12,6 +14,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -19,7 +22,9 @@ import one.mixin.android.Constants
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.RxBus
+import one.mixin.android.api.response.WalletHomeBanner
 import one.mixin.android.api.response.perps.PerpsMarket
+import one.mixin.android.api.response.visibleWalletHomeBanners
 import one.mixin.android.event.ALL_MARKET_PAGE_DATA_SOURCES
 import one.mixin.android.event.MarketPageDataSource
 import one.mixin.android.event.MarketPageRefreshEvent
@@ -28,7 +33,13 @@ import one.mixin.android.extension.toast
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.RefreshMarketPageJob
 import one.mixin.android.repository.PerpsMarketRepository
+import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.repository.TokenRepository
+import one.mixin.android.session.Session
+import one.mixin.android.ui.wallet.findWalletHomeDynamicBannerClosedIds
+import one.mixin.android.ui.wallet.home.getWalletHomeBannerCache
+import one.mixin.android.ui.wallet.home.putWalletHomeBannerCache
+import one.mixin.android.ui.wallet.updateWalletHomeDynamicBannerClosedIds
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.vo.market.GlobalMarket
@@ -37,6 +48,7 @@ import one.mixin.android.vo.market.MarketItem
 import timber.log.Timber
 import javax.inject.Inject
 
+private const val BANNER_REFRESH_INTERVAL_MS = 5 * 60_000L
 private const val MARKET_REFRESH_INTERVAL_MS = 30_000L
 private const val REFRESH_REQUEUE_DELAY_MS = 250L
 private const val PREF_MARKET_PAGE_TOP_TAB = "pref_market_page_top_tab"
@@ -47,6 +59,7 @@ class MarketPageViewModel
     @Inject
     constructor(
         private val tokenRepository: TokenRepository,
+        private val referralRepository: ReferralRepository,
         private val perpsMarketRepository: PerpsMarketRepository,
         private val jobManager: MixinJobManager,
         private val preferences: SharedPreferences,
@@ -64,7 +77,13 @@ class MarketPageViewModel
         private var featuredSpotMarkets: List<MarketItem> = emptyList()
         private var perpetualMarkets: List<PerpsMarket> = emptyList()
         private var featuredPerpetualMarkets: List<PerpsMarket> = emptyList()
+        private val bannerCacheKey = "markets:${Session.getAccountId().orEmpty()}"
+        private var banners: List<WalletHomeBanner> = emptyList()
+        private var hasLoadedBannerCache = false
+        private var lastBannerRefresh: Long? = null
+        private var closedBannerIds: Set<String> = emptySet()
         private var refreshLoopJob: Job? = null
+        private var lastMarketRefresh: Long? = null
         private var failedSources: Set<MarketPageDataSource> = emptySet()
         private var hasCompletedInitialRefresh = false
         private var hasLoadedSpotMarkets = false
@@ -115,7 +134,11 @@ class MarketPageViewModel
 
         fun updateSort(column: MarketSortColumn) {
             val state = _uiState.value
-            val sortState = state.sortState.next(column)
+            val sortState =
+                state.sortState.next(
+                    column,
+                    defaultMarketSortState(state.selectedTopTab, state.selectedSubTab),
+                )
             _uiState.value = state.copy(sortState = sortState)
             rebuildEntries()
             sortState.direction.analyticsValue()?.let { direction ->
@@ -123,7 +146,7 @@ class MarketPageViewModel
                     sortDirection = direction,
                     primaryTab = state.selectedTopTab.analyticsValue(),
                     secondaryTab = state.selectedSubTab.analyticsValue(),
-                    sortField = state.analyticsSortField(column),
+                    sortField = state.analyticsSortField(sortState.column ?: column),
                 )
             }
         }
@@ -284,11 +307,67 @@ class MarketPageViewModel
             if (refreshLoopJob?.isActive == true) return
             refreshLoopJob =
                 viewModelScope.launch {
+                    launch { refreshBanners() }
+                    lastMarketRefresh?.let {
+                        delay((MARKET_REFRESH_INTERVAL_MS - (SystemClock.elapsedRealtime() - it)).coerceAtLeast(0L))
+                    }
                     while (isActive) {
                         refreshNow()
                         delay(MARKET_REFRESH_INTERVAL_MS)
                     }
                 }
+        }
+
+        private suspend fun refreshBanners() {
+            try {
+                try {
+                    val savedIds = findWalletHomeDynamicBannerClosedIds()
+                    closedBannerIds = closedBannerIds + savedIds
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "Read closed market banners failed")
+                }
+                if (!hasLoadedBannerCache) {
+                    banners = withContext(Dispatchers.IO) { preferences.getWalletHomeBannerCache(bannerCacheKey).orEmpty() }
+                    hasLoadedBannerCache = true
+                }
+                updateVisibleBanners()
+                if (lastBannerRefresh?.let { SystemClock.elapsedRealtime() - it < BANNER_REFRESH_INTERVAL_MS } == true) return
+                val remote = referralRepository.fetchWalletHomeBanners() ?: return
+                withContext(Dispatchers.IO) { preferences.putWalletHomeBannerCache(bannerCacheKey, remote) }
+                banners = remote
+                lastBannerRefresh = SystemClock.elapsedRealtime()
+                updateVisibleBanners()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Fetch market banners failed")
+            }
+        }
+
+        private fun visibleBanners(tab: MarketTopTab): List<WalletHomeBanner> =
+            tab.bannerPlacement?.let { banners.visibleWalletHomeBanners(closedBannerIds, placement = it) }.orEmpty()
+
+        private fun updateVisibleBanners() {
+            _uiState.update {
+                val visible = visibleBanners(it.selectedTopTab)
+                if (visible == it.banners) it else it.copy(banners = visible)
+            }
+        }
+
+        fun closeBanner(banner: WalletHomeBanner) {
+            closedBannerIds = closedBannerIds + banner.key
+            updateVisibleBanners()
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    updateWalletHomeDynamicBannerClosedIds(setOf(banner.key))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "Save closed market banner failed")
+                }
+            }
         }
 
         fun stopRefresh() {
@@ -322,7 +401,9 @@ class MarketPageViewModel
                 hasCompletedInitialRefresh = true
                 _uiState.value = _uiState.value.copy(isLoading = false)
             }
-            rebuildEntries()
+            _uiState.update {
+                it.copy(hasError = it.entries.isEmpty() && selectedDataSource(it) in failedSources)
+            }
         }
 
         private fun refreshSelectedPage() {
@@ -331,6 +412,7 @@ class MarketPageViewModel
         }
 
         private fun enqueueRefresh(sources: Set<MarketPageDataSource>) {
+            lastMarketRefresh = SystemClock.elapsedRealtime()
             jobManager.addJobInBackground(
                 RefreshMarketPageJob(
                     duration = selectedDuration(),
@@ -415,56 +497,30 @@ class MarketPageViewModel
 
         private fun rebuildEntries() {
             val state = _uiState.value
-            val favoriteCoinIds = favoriteSpotMarkets.mapTo(mutableSetOf()) { it.coinId }
             val favoritePerpetualMarketIds = favoritePerpetualMarkets.mapTo(mutableSetOf()) { it.marketId }
-            fun List<MarketItem>.withFavoriteState() =
-                map { market -> market.copy(isFavored = market.coinId in favoriteCoinIds) }
-
-            val stockCoinIds = stockMarkets.mapTo(mutableSetOf()) { it.coinId }
-            val favoriteCryptoMarkets = favoriteSpotMarkets.filterNot { it.coinId in stockCoinIds }
             val entries =
                 when (state.selectedTopTab) {
                     MarketTopTab.WATCHLIST ->
                         MarketPageMapper.watchlist(
                             spotFavorites = favoriteSpotMarkets,
                             perpetualFavorites = favoritePerpetualMarkets,
-                            stockCoinIds = stockCoinIds,
+                            stockCoinIds = stockMarkets.mapTo(mutableSetOf()) { it.coinId },
                             subTab = state.selectedSubTab ?: MarketSubTab.CRYPTO,
                             spotFeatured = featuredSpotMarkets,
                             perpetualFeatured = featuredPerpetualMarkets,
                         )
 
-                    MarketTopTab.CRYPTO -> {
-                        val subTab = state.selectedSubTab ?: MarketSubTab.TRENDING
-                        val source =
-                            when (subTab) {
-                                MarketSubTab.FAVORITE ->
-                                    favoriteCryptoMarkets.ifEmpty {
-                                        featuredSpotMarkets.filterNot { it.coinId in stockCoinIds }
-                                    }
-                                MarketSubTab.TOP_GAINERS -> topGainerMarkets
-                                MarketSubTab.TOP_LOSERS -> topLoserMarkets
-                                MarketSubTab.ALL -> allMarkets
-                                else -> trendingMarkets
-                            }
-                        val fallbackMarkets =
-                            when (subTab) {
-                                MarketSubTab.TRENDING,
-                                MarketSubTab.TOP_GAINERS,
-                                MarketSubTab.TOP_LOSERS,
-                                -> allMarkets
-                                else -> emptyList()
-                            }
-                        MarketPageMapper
-                            .spotMarkets(
-                                markets = source.withFavoriteState(),
-                                fallbackMarkets = fallbackMarkets.withFavoriteState(),
-                                subTab = subTab,
-                                period = state.effectivePriceChangePeriod,
-                            )
-                            .filterNot { it.coinId in stockCoinIds }
-                            .map { MarketListEntry.Spot(it, SpotMarketType.CRYPTO) }
-                    }
+                    MarketTopTab.CRYPTO ->
+                        MarketPageMapper.cryptoMarkets(
+                            subTab = state.selectedSubTab ?: MarketSubTab.TRENDING,
+                            favorites = favoriteSpotMarkets,
+                            featured = featuredSpotMarkets,
+                            trending = trendingMarkets,
+                            gainers = topGainerMarkets,
+                            losers = topLoserMarkets,
+                            stocks = stockMarkets,
+                            all = allMarkets,
+                        )
 
                     MarketTopTab.PERPETUAL -> {
                         val source =
@@ -486,6 +542,21 @@ class MarketPageViewModel
                         }
                     }
 
+                    MarketTopTab.STOCK ->
+                        if (state.selectedSubTab == MarketSubTab.PERPETUAL) {
+                            MarketPageMapper.perpetualStockMarkets(perpetualMarkets).map { market ->
+                                MarketListEntry.Perpetual(
+                                    market = market,
+                                    isFavored = market.marketId in favoritePerpetualMarketIds,
+                                )
+                            }
+                        } else {
+                            val favoriteCoinIds = favoriteSpotMarkets.mapTo(mutableSetOf()) { it.coinId }
+                            stockMarkets.map { market ->
+                                MarketListEntry.Spot(market.copy(isFavored = market.coinId in favoriteCoinIds), SpotMarketType.STOCK)
+                            }
+                        }
+
                     MarketTopTab.INDICATOR -> emptyList()
                 }
             val isShowingRecommendations =
@@ -499,7 +570,7 @@ class MarketPageViewModel
 
                         state.selectedTopTab == MarketTopTab.CRYPTO &&
                             state.selectedSubTab == MarketSubTab.FAVORITE ->
-                            favoriteCryptoMarkets.isEmpty()
+                            favoriteSpotMarkets.isEmpty()
 
                         state.selectedTopTab == MarketTopTab.PERPETUAL &&
                             state.selectedSubTab == MarketSubTab.FAVORITE ->
@@ -517,6 +588,7 @@ class MarketPageViewModel
                             period = state.effectivePriceChangePeriod,
                             useMarketCapForSpot = state.showsMarketCapColumn,
                         ),
+                    banners = visibleBanners(state.selectedTopTab),
                     hasError = entries.isEmpty() && selectedDataSource(state) in failedSources,
                     hasLoadedLocalData = hasLoadedSelectedLocalData(state),
                     isShowingRecommendations = isShowingRecommendations,
@@ -533,6 +605,12 @@ class MarketPageViewModel
                     }
                 MarketTopTab.CRYPTO -> hasLoadedSpotMarkets
                 MarketTopTab.PERPETUAL -> hasLoadedPerpetualMarkets
+                MarketTopTab.STOCK ->
+                    if (state.selectedSubTab == MarketSubTab.PERPETUAL) {
+                        hasLoadedPerpetualMarkets
+                    } else {
+                        hasLoadedSpotMarkets
+                    }
                 MarketTopTab.INDICATOR -> true
             }
 
@@ -559,8 +637,7 @@ class MarketPageViewModel
                 MarketTopTab.CRYPTO ->
                     when (state.selectedSubTab) {
                         MarketSubTab.FAVORITE -> {
-                            val stockCoinIds = stockMarkets.mapTo(mutableSetOf()) { it.coinId }
-                            if (favoriteSpotMarkets.none { it.coinId !in stockCoinIds }) {
+                            if (favoriteSpotMarkets.isEmpty()) {
                                 MarketPageDataSource.SPOT_FEATURED
                             } else {
                                 MarketPageDataSource.SPOT_FAVORITE
@@ -568,6 +645,7 @@ class MarketPageViewModel
                         }
                         MarketSubTab.TOP_GAINERS -> MarketPageDataSource.SPOT_TOP_GAINER
                         MarketSubTab.TOP_LOSERS -> MarketPageDataSource.SPOT_TOP_LOSER
+                        MarketSubTab.STOCKS -> MarketPageDataSource.SPOT_STOCK
                         MarketSubTab.ALL -> MarketPageDataSource.SPOT_ALL
                         else -> MarketPageDataSource.SPOT_TRENDING
                     }
@@ -581,6 +659,13 @@ class MarketPageViewModel
                                 MarketPageDataSource.PERPETUAL_FAVORITE
                             }
                         else -> MarketPageDataSource.PERPETUAL_ALL
+                    }
+
+                MarketTopTab.STOCK ->
+                    if (state.selectedSubTab == MarketSubTab.PERPETUAL) {
+                        MarketPageDataSource.PERPETUAL_ALL
+                    } else {
+                        MarketPageDataSource.SPOT_STOCK
                     }
 
                 MarketTopTab.INDICATOR -> MarketPageDataSource.GLOBAL

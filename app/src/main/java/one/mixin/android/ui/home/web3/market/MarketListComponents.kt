@@ -1,5 +1,6 @@
 package one.mixin.android.ui.home.web3.market
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,8 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -47,12 +50,15 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import one.mixin.android.R
 import one.mixin.android.api.response.perps.PerpsMarket
 import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.numberFormatCompact
+import one.mixin.android.extension.priceFormat
+import one.mixin.android.ui.home.web3.trade.perps.PERPS_USD_SYMBOL
 import one.mixin.android.vo.Fiats
 import java.math.BigDecimal
 
@@ -205,24 +211,26 @@ internal fun MarketListRowFrame(
     var completedFavoriteAnimationIntentId by remember(stableId) { mutableStateOf<Int?>(null) }
     var favoriteRequestPending by remember(stableId) { mutableStateOf(false) }
     var favoriteRequestResult by remember(stableId) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(
-        isFavored,
-        favoriteAnimationIntent,
-        favoriteRequestResult,
-        completedFavoriteAnimationIntentId,
-    ) {
-        val intent = favoriteAnimationIntent ?: return@LaunchedEffect
-        if (
-            shouldClearFavoriteAnimationIntent(
-                intent = intent,
-                requestResult = favoriteRequestResult,
-                isFavored = isFavored,
-                completedIntentId = completedFavoriteAnimationIntentId,
-            )
+    if (favoriteAnimationIntent != null) {
+        LaunchedEffect(
+            isFavored,
+            favoriteAnimationIntent,
+            favoriteRequestResult,
+            completedFavoriteAnimationIntentId,
         ) {
-            favoriteAnimationIntent = null
-            favoriteRequestPending = false
-            favoriteRequestResult = null
+            val intent = favoriteAnimationIntent ?: return@LaunchedEffect
+            if (
+                shouldClearFavoriteAnimationIntent(
+                    intent = intent,
+                    requestResult = favoriteRequestResult,
+                    isFavored = isFavored,
+                    completedIntentId = completedFavoriteAnimationIntentId,
+                )
+            ) {
+                favoriteAnimationIntent = null
+                favoriteRequestPending = false
+                favoriteRequestResult = null
+            }
         }
     }
     Row(
@@ -284,6 +292,20 @@ internal fun MarketListRowFrame(
     }
 }
 
+private val MarketPriceAutoSize =
+    TextAutoSize.StepBased(
+        minFontSize = 8.sp,
+        maxFontSize = 14.sp,
+        stepSize = 0.5.sp,
+    )
+
+private val MarketChangeAutoSize12 =
+    TextAutoSize.StepBased(
+        minFontSize = 8.sp,
+        maxFontSize = 12.sp,
+        stepSize = 0.5.sp,
+    )
+
 @Composable
 internal fun RowScope.MarketPriceText(text: String) {
     BasicText(
@@ -297,12 +319,7 @@ internal fun RowScope.MarketPriceText(text: String) {
             ),
         maxLines = 1,
         softWrap = false,
-        autoSize =
-            TextAutoSize.StepBased(
-                minFontSize = 8.sp,
-                maxFontSize = 14.sp,
-                stepSize = 0.5.sp,
-            ),
+        autoSize = MarketPriceAutoSize,
         modifier = Modifier.weight(1f),
     )
 }
@@ -369,7 +386,7 @@ private fun RowScope.PerpsMarketRowContent(
             maxLines = 1,
         )
     }
-    MarketPriceText(text = "$${market.last}")
+    MarketPriceText(text = formatPerpsMarketListPrice(market.last))
     Spacer(modifier = Modifier.width(MarketPriceChangeGap))
     MarketChangeColumn(
         change = change,
@@ -415,9 +432,9 @@ internal fun MarketRecommendationCard(
         if (change == null) {
             MixinAppTheme.colors.textAssist
         } else if (change >= BigDecimal.ZERO) {
-            if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
+            if (quoteColorReversed) MixinAppTheme.colors.marketRed else MixinAppTheme.colors.marketGreen
         } else {
-            if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
+            if (quoteColorReversed) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         }
     Row(
         modifier =
@@ -533,6 +550,7 @@ internal fun MarketChangeColumn(
     change: BigDecimal?,
     sparkline: String?,
     quoteColorReversed: Boolean,
+    sparklineCacheKey: String? = null,
     fontSize: TextUnit = 12.sp,
     modifier: Modifier = Modifier,
 ) {
@@ -542,15 +560,29 @@ internal fun MarketChangeColumn(
         if (change == null) {
             MixinAppTheme.colors.textAssist
         } else if (isRising) {
-            if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
+            if (quoteColorReversed) MixinAppTheme.colors.marketRed else MixinAppTheme.colors.marketGreen
         } else {
-            if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
+            if (quoteColorReversed) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         }
     val sparklineColor =
         if (isRising) {
-            if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
+            if (quoteColorReversed) MixinAppTheme.colors.marketRed else MixinAppTheme.colors.marketGreen
         } else {
-            if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
+            if (quoteColorReversed) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
+        }
+    val changeAutoSize =
+        if (fontSize == 12.sp) {
+            MarketChangeAutoSize12
+        } else if (fontSize == 14.sp) {
+            MarketPriceAutoSize
+        } else {
+            remember(fontSize) {
+                TextAutoSize.StepBased(
+                    minFontSize = 8.sp,
+                    maxFontSize = fontSize,
+                    stepSize = 0.5.sp,
+                )
+            }
         }
     if (sparkline.isNullOrBlank()) {
         Box(
@@ -567,12 +599,7 @@ internal fun MarketChangeColumn(
                     ),
                 maxLines = 1,
                 softWrap = false,
-                autoSize =
-                    TextAutoSize.StepBased(
-                        minFontSize = 8.sp,
-                        maxFontSize = fontSize,
-                        stepSize = 0.5.sp,
-                    ),
+                autoSize = changeAutoSize,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -581,9 +608,18 @@ internal fun MarketChangeColumn(
             modifier = modifier,
             horizontalAlignment = Alignment.End,
         ) {
+            val context = LocalContext.current
+            var previousPainter by remember(sparklineCacheKey) { mutableStateOf<Painter?>(null) }
+            val sparklineRequest =
+                remember(context, sparkline, sparklineCacheKey) {
+                    marketSparklineRequest(context, sparkline, sparklineCacheKey)
+                }
             AsyncImage(
-                model = sparkline,
+                model = sparklineRequest,
                 contentDescription = null,
+                placeholder = previousPainter,
+                error = previousPainter,
+                onSuccess = { previousPainter = it.painter },
                 colorFilter = ColorFilter.tint(sparklineColor),
                 contentScale = ContentScale.FillBounds,
                 modifier =
@@ -601,17 +637,19 @@ internal fun MarketChangeColumn(
                     ),
                 maxLines = 1,
                 softWrap = false,
-                autoSize =
-                    TextAutoSize.StepBased(
-                        minFontSize = 8.sp,
-                        maxFontSize = fontSize,
-                        stepSize = 0.5.sp,
-                    ),
+                autoSize = changeAutoSize,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
     }
 }
+
+internal fun marketSparklineRequest(context: Context, url: String, cacheKey: String?): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(url)
+        .memoryCacheKey(cacheKey)
+        .diskCacheKey(cacheKey)
+        .build()
 
 @Composable
 private fun priceChangePeriodLabel(period: MarketPriceChangePeriod): String =
@@ -629,3 +667,15 @@ private fun formatSpotVolume(value: String): String =
     runCatching {
         "${Fiats.getSymbol()}${BigDecimal(value).multiply(BigDecimal(Fiats.getRate())).numberFormatCompact()}"
     }.getOrDefault(value)
+
+internal fun formatMarketListPrice(
+    value: String,
+    fiatSymbol: String = Fiats.getSymbol(),
+    fiatRate: Double = Fiats.getRate(),
+): String =
+    runCatching {
+        "$fiatSymbol${BigDecimal(value).multiply(BigDecimal(fiatRate)).priceFormat()}"
+    }.getOrDefault(value)
+
+internal fun formatPerpsMarketListPrice(value: String): String =
+    formatMarketListPrice(value, PERPS_USD_SYMBOL, 1.0)

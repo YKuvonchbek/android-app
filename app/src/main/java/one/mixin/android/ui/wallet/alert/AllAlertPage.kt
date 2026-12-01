@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
@@ -124,14 +125,14 @@ fun AllAlertPage(coins: Set<CoinItem>?, openFilter: () -> Unit, pop: () -> Unit,
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn(
                 modifier = Modifier
-                    .padding(horizontal = 14.dp)
+                    .padding(horizontal = 10.dp)
                     .fillMaxSize()
             ) {
-                items(alertGroups.size) { index ->
-                    val group = alertGroups[index]
-                    if (index != 0) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                    }
+                itemsIndexed(
+                    items = alertGroups,
+                    key = { _, group -> group.coinId },
+                    contentType = { _, _ -> "alert_group" },
+                ) { index, group ->
                     AlertGroupItem(group, index == 0, onEdit = onEdit)
                 }
             }

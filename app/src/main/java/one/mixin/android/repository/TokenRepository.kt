@@ -10,10 +10,12 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.liveData
-import androidx.room.RoomRawQuery
-import androidx.room.withTransaction
+import androidx.room3.RoomRawQuery
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.withContext
 import one.mixin.android.BuildConfig.VERSION_NAME
 import one.mixin.android.Constants
@@ -25,18 +27,13 @@ import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.request.AddressRequest
 import one.mixin.android.api.request.DepositEntryRequest
 import one.mixin.android.api.request.GhostKeyRequest
-import one.mixin.android.api.request.OrderRequest
 import one.mixin.android.api.request.Pin
 import one.mixin.android.api.request.RampWebUrlRequest
-import one.mixin.android.api.request.RouteInstrumentRequest
-import one.mixin.android.api.request.RoutePriceRequest
 import one.mixin.android.api.request.RouteTickerRequest
-import one.mixin.android.api.request.RouteTokenRequest
 import one.mixin.android.api.request.TransactionRequest
 import one.mixin.android.api.request.TransferRequest
 import one.mixin.android.api.request.web3.Web3RawTransactionRequest
 import one.mixin.android.api.response.RampWebUrlResponse
-import one.mixin.android.api.response.RouteOrderResponse
 import one.mixin.android.api.response.RouteTickerResponse
 import one.mixin.android.api.response.TransactionResponse
 import one.mixin.android.api.response.WithdrawalResponse
@@ -77,6 +74,8 @@ import one.mixin.android.db.TraceDao
 import one.mixin.android.db.UserDao
 import one.mixin.android.db.flow.MessageFlow
 import one.mixin.android.db.insertMessage
+import one.mixin.android.db.WalletDatabase
+import one.mixin.android.db.withRoomTransaction
 import one.mixin.android.db.property.Web3PropertyHelper
 import one.mixin.android.db.provider.DataProvider
 import one.mixin.android.db.web3.WalletOutputDao
@@ -114,14 +113,12 @@ import one.mixin.android.util.ErrorHandler.Companion.FORBIDDEN
 import one.mixin.android.util.ErrorHandler.Companion.NOT_FOUND
 import one.mixin.android.vo.Address
 import one.mixin.android.vo.AddressItem
-import one.mixin.android.vo.Card
 import one.mixin.android.vo.Chain
 import one.mixin.android.vo.InscriptionCollection
 import one.mixin.android.vo.InscriptionItem
 import one.mixin.android.vo.MessageCategory
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.PriceAndChange
-import one.mixin.android.vo.SafeBox
 import one.mixin.android.vo.SnapshotItem
 import one.mixin.android.vo.Trace
 import one.mixin.android.vo.UtxoItem
@@ -134,7 +131,6 @@ import one.mixin.android.vo.market.MarketCoin
 import one.mixin.android.vo.market.MarketFavored
 import one.mixin.android.vo.market.MarketItem
 import one.mixin.android.vo.market.MarketRefreshResult
-import one.mixin.android.vo.route.RoutePaymentRequest
 import one.mixin.android.vo.route.OrderItem
 import one.mixin.android.vo.safe.DepositEntry
 import one.mixin.android.vo.safe.Output
@@ -145,15 +141,15 @@ import one.mixin.android.vo.safe.SafeSnapshot
 import one.mixin.android.vo.safe.SafeSnapshotType
 import one.mixin.android.vo.safe.SafeWithdrawal
 import one.mixin.android.vo.safe.Token
+import one.mixin.android.vo.safe.TokenSearchUpdate
+import one.mixin.android.vo.safe.toSearchUpdate
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.vo.safe.TokensExtra
 import one.mixin.android.vo.safe.UnifiedAssetItem
 import one.mixin.android.vo.safe.toAssetItem
 import one.mixin.android.vo.safe.toPriceAndChange
 import one.mixin.android.vo.sumsub.ProfileResponse
-import one.mixin.android.vo.sumsub.RouteTokenResponse
 import one.mixin.android.web3.js.Web3Signer
-import retrofit2.Call
 import retrofit2.Response
 import timber.log.Timber
 import java.math.BigDecimal
@@ -173,6 +169,7 @@ class TokenRepository
     @Inject
     constructor(
         private val appDatabase: MixinDatabase,
+        private val walletDatabase: WalletDatabase,
         private val tokenService: TokenService,
         private val assetService: AssetService,
         private val utxoService: UtxoService,
@@ -206,7 +203,6 @@ class TokenRepository
         private val walletOutputDao: WalletOutputDao,
         private val web3WalletDao: Web3WalletDao,
         private val jobManager: MixinJobManager,
-        private val safeBoxStoreManager: SafeBoxStoreManager,
         private val web3AddressDao: Web3AddressDao,
     ) {
         fun assets() = tokenService.assets()
@@ -497,7 +493,7 @@ class TokenRepository
             id: String,
             hidden: Boolean,
         ) {
-            appDatabase.withTransaction {
+            appDatabase.withRoomTransaction {
                 val tokensExtra = tokensExtraDao.findByAssetId(id)
                 if (tokensExtra != null) {
                     tokensExtraDao.updateHiddenByAssetId(id, hidden)
@@ -512,6 +508,19 @@ class TokenRepository
         fun addresses(id: String) = addressDao.addresses(id)
 
         fun addressesFlow(id: String) = addressDao.addressesFlow(id)
+
+        fun allAddressesFlow() = addressDao.allAddressesFlow()
+
+        suspend fun getChains() = chainDao.getChains()
+
+        // The chains table is only fully populated by RefreshTokensJob, fetch all chains here for the address book
+        suspend fun refreshChains() {
+            val response = tokenService.getChains()
+            val chains = response.data
+            if (response.isSuccess && !chains.isNullOrEmpty()) {
+                chainDao.insertListSuspend(chains)
+            }
+        }
 
         fun observeAddress(addressId: String) = addressDao.observeById(addressId)
 
@@ -577,7 +586,7 @@ class TokenRepository
         suspend fun fuzzySearchAssetIgnoreAmount(query: String) =
             tokenDao.fuzzySearchAssetIgnoreAmount(query, query)
 
-        fun assetItem(id: String) = tokenDao.assetItem(id)
+        fun assetItem(id: String): LiveData<TokenItem?> = tokenDao.assetItem(id)
 
         fun assetItemFlow(id: String): Flow<TokenItem?> = tokenDao.assetItemFlow(id)
 
@@ -590,6 +599,15 @@ class TokenRepository
         fun snapshotsPagingSource(filterParams: FilterParams): PagingSource<Int, SnapshotItem> {
             return safeSnapshotDao.getSnapshots(filterParams.buildQuery())
         }
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        fun recentAddressTransactions(address: Address): Flow<List<SnapshotItem>> =
+            appDatabase.invalidationTracker.createFlow(
+                "safe_snapshots", "tokens", "users", "inscription_items", "inscription_collections", "addresses",
+            ).mapLatest {
+                safeSnapshotDao.snapshotItems(FilterParams(address = address).buildQuery(limit = 11))
+                    .map { mapSnapshotItem(it) }
+            }.flowOn(Dispatchers.IO)
 
         suspend fun mapSnapshotItem(item: SnapshotItem): SnapshotItem = withContext(Dispatchers.IO) {
             if (!item.withdrawal?.receiver.isNullOrBlank()) {
@@ -666,22 +684,21 @@ class TokenRepository
                     }
                     asset.toAssetItem(chainIconUrl)
                 }
-                val localExistsIds = arrayListOf<String>()
+                val localTokens = if (web3) emptyMap() else tokenDao.suspendFindAssetsByIds(assetList.map { it.assetId }).associateBy { it.assetId }
                 val onlyRemoteItems = arrayListOf<TokenItem>()
-                val needUpdatePrice = arrayListOf<PriceAndChange>()
+                val updates = arrayListOf<TokenSearchUpdate>()
                 tokenItemList.forEach {
-                    val exists = if (web3) null else findAssetItemById(it.assetId) // local
+                    val exists = localTokens[it.assetId]
                     if (exists != null) {
-                        needUpdatePrice.add(it.toPriceAndChange())
-                        localExistsIds.add(exists.assetId)
+                        updates.add(it.toSearchUpdate(exists.primitiveAssetId))
                     } else {
                         onlyRemoteItems.add(it)
                     }
                 }
 
-                val result = if (needUpdatePrice.isNotEmpty()) {
-                    suspendUpdatePrices(needUpdatePrice)
-                    onlyRemoteItems + findAssetsByIds(localExistsIds)
+                val result = if (updates.isNotEmpty()) {
+                    tokenDao.updateSearchResults(updates)
+                    onlyRemoteItems + tokenDao.suspendFindAssetsByIds(localTokens.keys.toList())
                 } else {
                     tokenItemList
                 }
@@ -727,7 +744,7 @@ class TokenRepository
 
         suspend fun findAssetItemByCollectionHash(collectionHash: String) = tokenDao.findAssetItemByCollectionHash(collectionHash)
 
-        suspend fun findAssetsByIds(assetIds: List<String>) = tokenDao.suspendFindAssetsByIds(assetIds)
+        suspend fun findAssetsByIds(assetIds: List<String>) = tokenDao.suspendFindAssetsByIds(assetIds).filter { it.primitiveAssetId.isNullOrEmpty() }
 
         suspend fun findSnapshotById(snapshotId: String) = safeSnapshotDao.findSnapshotById(snapshotId)
         suspend fun refreshAndGetSnapshot(snapshotId: String): SnapshotItem? {
@@ -844,59 +861,9 @@ class TokenRepository
                 },
             )
 
-        suspend fun token(): MixinResponse<RouteTokenResponse> = routeService.sumsubToken()
-
-        fun callSumsubToken(): Call<MixinResponse<RouteTokenResponse>> = routeService.callSumsubToken()
-
         suspend fun profile(): MixinResponse<ProfileResponse> = routeService.profile(VERSION_NAME)
 
-        suspend fun payment(
-            id: String,
-            paymentRequestst: RoutePaymentRequest,
-        ): MixinResponse<RouteOrderResponse> = routeService.order(id, paymentRequestst)
-
-        suspend fun orders(): MixinResponse<List<RouteOrderResponse>> = routeService.payments()
-
         fun walletOrders(): Flow<List<OrderItem>> = orderDao.orders()
-
-        suspend fun createOrder(createSession: OrderRequest): MixinResponse<RouteOrderResponse> =
-            routeService.createOrder(createSession)
-
-        suspend fun token(tokenRequest: RouteTokenRequest) = routeService.token(tokenRequest)
-
-        suspend fun createInstrument(createInstrument: RouteInstrumentRequest): MixinResponse<Card> =
-            routeService.createInstrument(createInstrument)
-
-        suspend fun getOrder(orderId: String): MixinResponse<RouteOrderResponse> =
-            routeService.getOrder(orderId)
-
-        fun cards(): Flow<SafeBox?> = safeBoxStoreManager.current().data
-
-        suspend fun addCard(card: Card) {
-            safeBoxStoreManager.current().updateData { box ->
-                val list = box.cards.toMutableList()
-                list.add(card)
-                SafeBox(list)
-            }
-        }
-
-        suspend fun removeCard(index: Int) {
-            safeBoxStoreManager.current().updateData { box ->
-                val list = box.cards.toMutableList()
-                list.removeAt(index)
-                SafeBox(list)
-            }
-        }
-
-        suspend fun initSafeBox(cards: List<Card>) {
-            safeBoxStoreManager.current().updateData { _ ->
-                SafeBox(cards)
-            }
-        }
-
-        suspend fun instruments(): MixinResponse<List<Card>> = routeService.instruments()
-
-        suspend fun deleteInstruments(id: String): MixinResponse<Void> = routeService.deleteInstruments(id)
 
         suspend fun transactionRequest(transactionRequests: List<TransactionRequest>) = utxoService.transactionRequest(transactionRequests)
 
@@ -1069,11 +1036,6 @@ class TokenRepository
 
         suspend fun findTokensExtra(asset: String) = tokensExtraDao.findByAssetId(asset)
 
-        suspend fun updatePrice(
-            orderId: String,
-            price: String,
-        ) = routeService.updateOrderPrice(orderId, RoutePriceRequest(price))
-
         fun collectibles(sortOrder: SortOrder): LiveData<List<SafeCollectible>> = outputDao.collectibles(sortOrder.name)
 
         fun inscriptionItemsFlowByCollectionHash(collectionHash: String): Flow<List<InscriptionItem>> = inscriptionCollectionDao.inscriptionItemsFlowByCollectionHash(collectionHash)
@@ -1124,7 +1086,7 @@ class TokenRepository
             if (r.isSuccess) {
                 val raw = r.data!!
                 val existingPendingTransaction = web3TransactionDao.getLatestTransaction(raw.hash, raw.chainId)
-                val gaslessPendingTransaction = existingPendingTransaction?.takeIf { it.fee.isNotBlank() }
+                val gaslessPendingTransaction = existingPendingTransaction?.takeIf { it.getSponsorFee() != null }
                 web3RawTransactionDao.insertSuspend(
                     buildRawTransactionForInsert(raw, gaslessPendingTransaction, rate)
                 )
@@ -1160,31 +1122,10 @@ class TokenRepository
             rate: BigDecimal?,
         ): Web3Transaction {
             val resolvedAddress = gaslessPendingTransaction?.address ?: raw.account
-            val senders = mutableListOf<AssetChange>()
-            val receivers = mutableListOf<AssetChange>()
+            val pendingChanges = pendingAssetChanges(raw.simulateTx?.balanceChanges)
+            val senders = pendingChanges.senders
+            val receivers = pendingChanges.receivers
             val approvals = mutableListOf<AssetChange>()
-
-            raw.simulateTx?.balanceChanges?.forEach { bc ->
-                val amt = bc.amount.toBigDecimalOrNull()
-                if (amt != null) {
-                    receivers.add(
-                        AssetChange(
-                            assetId = bc.assetId,
-                            amount = amt.abs().toPlainString(),
-                            from = bc.from,
-                            to = bc.to
-                        )
-                    )
-                    senders.add(
-                        AssetChange(
-                            assetId = bc.assetId,
-                            amount = amt.toPlainString(),
-                            from = bc.from,
-                            to = bc.to,
-                        )
-                    )
-                }
-            }
 
             raw.simulateTx?.approves?.forEach { approve ->
                 approvals.add(
@@ -1201,33 +1142,27 @@ class TokenRepository
             var receiveAssetId: String? = null
 
             val txType = when {
-                assetId == Constants.ChainId.BITCOIN_CHAIN_ID -> TransactionType.TRANSFER_OUT.value
+                assetId in Constants.Web3UtxoChainIds -> TransactionType.TRANSFER_OUT.value
                 raw.simulateTx?.approves?.isNotEmpty() == true -> TransactionType.APPROVAL.value
-                (raw.simulateTx?.balanceChanges?.size ?: 0) > 1 -> TransactionType.SWAP.value
-                raw.simulateTx?.balanceChanges?.size == 1 -> TransactionType.TRANSFER_OUT.value
+                senders.isNotEmpty() && receivers.isNotEmpty() -> TransactionType.SWAP.value
+                senders.isNotEmpty() -> TransactionType.TRANSFER_OUT.value
+                receivers.isNotEmpty() -> TransactionType.TRANSFER_IN.value
                 else -> TransactionType.UNKNOWN.value
             }
 
             when (txType) {
                 TransactionType.SWAP.value -> {
-                    raw.simulateTx?.balanceChanges?.forEach { bc ->
-                        val amt = bc.amount.toBigDecimalOrNull()
-                        if (amt != null) {
-                            if (amt < BigDecimal.ZERO) {
-                                sendAssetId = bc.assetId
-                            } else if (amt > BigDecimal.ZERO) {
-                                receiveAssetId = bc.assetId
-                            }
-                        }
-                    }
+                    sendAssetId = senders.firstOrNull()?.assetId
+                    receiveAssetId = receivers.firstOrNull()?.assetId
                 }
                 TransactionType.TRANSFER_OUT.value -> {
-                    raw.simulateTx?.balanceChanges?.firstOrNull {
-                        it.amount.toBigDecimalOrNull()?.let { amt -> amt < BigDecimal.ZERO } == true
-                    }?.let {
+                    senders.firstOrNull()?.let {
                         sendAssetId = it.assetId
                         receiveAssetId = it.assetId
                     }
+                }
+                TransactionType.TRANSFER_IN.value -> {
+                    receiveAssetId = receivers.firstOrNull()?.assetId
                 }
                 else -> {
                     sendAssetId = assetId
@@ -1235,17 +1170,17 @@ class TokenRepository
                 }
             }
 
-            if (assetId == Constants.ChainId.BITCOIN_CHAIN_ID) {
-                sendAssetId = Constants.ChainId.BITCOIN_CHAIN_ID
-                receiveAssetId = Constants.ChainId.BITCOIN_CHAIN_ID
+            if (assetId in Constants.Web3UtxoChainIds) {
+                sendAssetId = assetId
+                receiveAssetId = assetId
             }
-            if (raw.chainId == Constants.ChainId.BITCOIN_CHAIN_ID) {
-                Timber.e("bitcoin tx,hash=%s, rate=%s", raw.hash, rate ?: "null")
+            if (raw.chainId in Constants.Web3UtxoChainIds) {
+                Timber.e("utxo tx,hash=%s, rate=%s", raw.hash, rate ?: "null")
             }
 
             val shouldFallbackToGaslessPending = sendAssetId == null && receiveAssetId == null && gaslessPendingTransaction != null
 
-            return Web3Transaction(
+            val pendingTransaction = Web3Transaction(
                 transactionHash = raw.hash,
                 chainId = raw.chainId,
                 address = resolvedAddress,
@@ -1279,6 +1214,12 @@ class TokenRepository
                 updatedAt = raw.updatedAt,
                 level = Constants.AssetLevel.GOOD,
             )
+            return gaslessPendingTransaction?.getSponsorFee()?.let { (assetId, amount) ->
+                pendingTransaction.copy(
+                    sponsorFeeAssetId = assetId,
+                    sponsorFeeAmount = amount,
+                )
+            } ?: pendingTransaction
         }
 
 
@@ -1378,6 +1319,7 @@ class TokenRepository
         category: String,
         duration: String? = null,
         limit: Int? = null,
+        persist: Boolean = true,
     ): MarketRefreshResult {
         var failure = MarketRefreshResult.Failure()
         val result: MarketRefreshResult? =
@@ -1391,42 +1333,44 @@ class TokenRepository
                 },
                 successBlock = { response ->
                     val markets = response.data.orEmpty()
-                    val now = nowInUtc()
-                    appDatabase.withTransaction {
-                        marketDao.upsertList(markets)
-                        when (category) {
-                            CATEGORY_ALL ->
-                                marketCapRankDao.replaceAll(
-                                    markets.map { market ->
-                                        MarketCapRank(
-                                            coinId = market.coinId,
-                                            marketCapRank = market.marketCapRank,
-                                            updatedAt = market.updatedAt,
-                                        )
-                                    },
-                                )
-
-                            CATEGORY_FAVORITE ->
-                                marketFavoredDao.replaceAll(
-                                    markets.map { market ->
-                                        MarketFavored(
-                                            coinId = market.coinId,
-                                            isFavored = true,
-                                            createdAt = now,
-                                        )
-                                    },
-                                )
-
-                            else ->
-                                MarketCategory.fromApiValue(category)?.let { marketCategory ->
-                                    marketCategoryDao.replaceCategory(
-                                        category = marketCategory.value,
-                                        coinIds = markets.map(Market::coinId),
+                    if (persist) {
+                        val now = nowInUtc()
+                        appDatabase.withRoomTransaction {
+                            marketDao.upsertList(markets)
+                            when (category) {
+                                CATEGORY_ALL ->
+                                    marketCapRankDao.replaceAll(
+                                        markets.map { market ->
+                                            MarketCapRank(
+                                                coinId = market.coinId,
+                                                marketCapRank = market.marketCapRank,
+                                                updatedAt = market.updatedAt,
+                                            )
+                                        },
                                     )
-                                }
-                        }
-                        if (category == CATEGORY_ALL) {
-                            syncMarketCoins(markets, now)
+
+                                CATEGORY_FAVORITE ->
+                                    marketFavoredDao.replaceAll(
+                                        markets.map { market ->
+                                            MarketFavored(
+                                                coinId = market.coinId,
+                                                isFavored = true,
+                                                createdAt = now,
+                                            )
+                                        },
+                                    )
+
+                                else ->
+                                    MarketCategory.fromApiValue(category)?.let { marketCategory ->
+                                        marketCategoryDao.replaceCategory(
+                                            category = marketCategory.value,
+                                            coinIds = markets.map(Market::coinId),
+                                        )
+                                    }
+                            }
+                            if (category == CATEGORY_ALL) {
+                                syncMarketCoins(markets, now)
+                            }
                         }
                     }
                     MarketRefreshResult.Success(markets.map(MarketItem::fromMarket))
@@ -1728,6 +1672,14 @@ class TokenRepository
 
     suspend fun transaction(hash: String, chainId: String) = routeService.transaction(hash,chainId)
 
+    suspend fun refreshWeb3Transaction(address: String, hash: String, chainId: String): Web3Transaction? {
+        val response = routeService.getWeb3Transaction(hash, address, chainId)
+        // Keep the local record when the server has no such transaction (404) or the request fails
+        val remote = response.data?.takeIf { response.isSuccess } ?: return null
+        web3TransactionDao.insertSuspend(remote)
+        return remote
+    }
+
     suspend fun getPendingRawTransactions(walletId: String) = web3RawTransactionDao.getPendingRawTransactions(
         walletId)
 
@@ -1739,7 +1691,8 @@ class TokenRepository
         account: String,
         assetId: String,
         amount: String,
-        fee: String,
+        feeAssetId: String,
+        feeAmount: String,
         to: String,
         nonce: String,
         createdAt: String,
@@ -1751,24 +1704,25 @@ class TokenRepository
             account = account,
             assetId = assetId,
             amount = amount,
-            fee = fee,
+            fee = "",
             to = to,
             raw = buildGaslessSponsorPendingRawMarker(sponsorTxId),
             nonce = nonce,
             createdAt = createdAt,
             updatedAt = updatedAt,
-            sponsorFeeAssetId = assetId,
-            sponsorFeeAmount = fee,
+            sponsorFeeAssetId = feeAssetId,
+            sponsorFeeAmount = feeAmount,
         )
     }
 
-    suspend fun insertSignedPendingTransaction(
+    suspend fun insertGaslessSignedPendingTransaction(
         hash: String,
         chainId: String,
         account: String,
         assetId: String,
         amount: String,
-        fee: String,
+        feeAssetId: String,
+        feeAmount: String,
         to: String,
         raw: String,
         createdAt: String,
@@ -1780,12 +1734,14 @@ class TokenRepository
             account = account,
             assetId = assetId,
             amount = amount,
-            fee = fee,
+            fee = "",
             to = to,
             raw = raw,
             nonce = "",
             createdAt = createdAt,
             updatedAt = updatedAt,
+            sponsorFeeAssetId = feeAssetId,
+            sponsorFeeAmount = feeAmount,
         )
     }
 
@@ -1807,7 +1763,7 @@ class TokenRepository
         val normalizedAmount = amount.removePrefix("-")
         val normalizedFee = fee.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: fee
         val normalizedSponsorFeeAmount = sponsorFeeAmount?.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: sponsorFeeAmount
-        appDatabase.withTransaction {
+        walletDatabase.withRoomTransaction {
             web3RawTransactionDao.insertSuspend(
                 Web3RawTransaction(
                     hash = hash,
@@ -1867,9 +1823,9 @@ class TokenRepository
         chainId: String,
         updatedAt: String,
     ) {
-        appDatabase.withTransaction {
+        walletDatabase.withRoomTransaction {
             val pendingRaw = web3RawTransactionDao.getRawTransactionByHashAndChain(walletId, sponsorTxId, chainId)
-                ?: return@withTransaction
+                ?: return@withRoomTransaction
             val pendingTransaction = web3TransactionDao.getLatestTransaction(sponsorTxId, chainId)
 
             web3RawTransactionDao.insertSuspend(
@@ -1880,7 +1836,7 @@ class TokenRepository
                 ),
             )
             if (pendingTransaction != null) {
-                web3TransactionDao.insert(
+                web3TransactionDao.insertIgnore(
                     pendingTransaction.copy(
                         transactionHash = broadcastTxHash,
                         transactionAt = updatedAt,
@@ -1900,16 +1856,16 @@ class TokenRepository
         status: String,
         updatedAt: String,
     ) {
-        appDatabase.withTransaction {
+        walletDatabase.withRoomTransaction {
             val pendingRaw = web3RawTransactionDao.getRawTransactionByHashAndChain(walletId, hash, chainId)
-                ?: return@withTransaction
+                ?: return@withRoomTransaction
             web3RawTransactionDao.insertSuspend(
                 pendingRaw.copy(
                     state = status,
                     updatedAt = updatedAt,
                 ),
             )
-            web3TransactionDao.updateTransaction(hash, status, chainId)
+            web3TransactionDao.updateTransaction(hash, status, chainId, pendingRaw.account)
         }
     }
 
@@ -1918,19 +1874,19 @@ class TokenRepository
         hash: String,
         status: String,
         chainId: String,
-        btcRawTransactionHexToDeleteOutputs: String?,
+        utxoRawTransactionHexToDeleteOutputs: String?,
     ) {
-        appDatabase.withTransaction {
+        walletDatabase.withRoomTransaction {
             web3RawTransactionDao.insertSuspend(raw)
-            web3TransactionDao.updateTransaction(hash, status, chainId)
-            if (btcRawTransactionHexToDeleteOutputs.isNullOrBlank()) return@withTransaction
-            val cleanedHex: String = btcRawTransactionHexToDeleteOutputs.removePrefix("0x").trim()
-            if (cleanedHex.isBlank()) return@withTransaction
+            web3TransactionDao.updateTransaction(hash, status, chainId, raw.account)
+            if (chainId !in Constants.Web3UtxoChainIds || utxoRawTransactionHexToDeleteOutputs.isNullOrBlank()) return@withRoomTransaction
+            val cleanedHex: String = utxoRawTransactionHexToDeleteOutputs.removePrefix("0x").trim()
+            if (cleanedHex.isBlank()) return@withRoomTransaction
             val tx: Transaction = runCatching {
                 Transaction.read(ByteBuffer.wrap(cleanedHex.hexStringToByteArray()))
-            }.getOrNull() ?: return@withTransaction
+            }.getOrNull() ?: return@withRoomTransaction
             val txHash: String = tx.txId.toString()
-            walletOutputDao.deleteByTransactionHash(txHash, Constants.ChainId.BITCOIN_CHAIN_ID)
+            walletOutputDao.deleteByTransactionHash(txHash, chainId)
 
             val pendingOutpoints: Set<String> = web3RawTransactionDao.getPendingRawTransactionsByAccount(raw.account, chainId)
                 .asSequence()
@@ -1953,9 +1909,9 @@ class TokenRepository
                 if (pendingOutpoints.contains(outpointKey)) {
                     continue
                 }
-                val localOutput: WalletOutput? = walletOutputDao.outputByOutpoint(prevHash, prevIndex, Constants.ChainId.BITCOIN_CHAIN_ID)
+                val localOutput: WalletOutput? = walletOutputDao.outputByOutpoint(prevHash, prevIndex, chainId)
                 if (localOutput != null) {
-                    walletOutputDao.deleteSignedByOutpoint(prevHash, prevIndex, localOutput.address, Constants.ChainId.BITCOIN_CHAIN_ID)
+                    walletOutputDao.deleteSignedByOutpoint(prevHash, prevIndex, localOutput.address, chainId)
                 }
             }
         }
@@ -1967,7 +1923,7 @@ class TokenRepository
 
     suspend fun rampWebUrl(request: RampWebUrlRequest): MixinResponse<RampWebUrlResponse> = routeService.rampWebUrl(request)
 
-    suspend fun getAddressById(chainId: String) = addressDao.getAddressById(chainId)
+    suspend fun getAddressByChainId(chainId: String) = addressDao.getAddressByChainId(chainId)
 
     suspend fun findTopUsdBalanceAsset(excludeId: String) =
         tokenDao.findTopUsdBalanceAsset(Constants.usdIds, excludeId)

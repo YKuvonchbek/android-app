@@ -8,17 +8,27 @@ object WalletHomeBuilder {
         showReferral: Boolean,
         hasPositions: Boolean,
         hasCashAccount: Boolean = false,
+        hasEarnAccount: Boolean = false,
         hasTopMovers: Boolean,
         hasTransactions: Boolean,
+        hasCollectibles: Boolean = false,
         hasImportKeyAction: Boolean = false,
         hasPendingIndicator: Boolean = false,
+        isWatchWallet: Boolean = false,
         isLoading: Boolean = false,
     ): List<WalletHomeCardType> {
         if (isLoading && !hasAssetValue) return emptyList()
 
         val cards = mutableListOf<WalletHomeCardType>()
 
-        cards += if (hasAssetValue || hasImportKeyAction || hasPendingIndicator || hasCashAccount) {
+        cards += if (
+            hasAssetValue ||
+            hasImportKeyAction ||
+            hasPendingIndicator ||
+            hasCashAccount ||
+            hasEarnAccount ||
+            isWatchWallet
+        ) {
             WalletHomeCardType.BALANCE
         } else {
             WalletHomeCardType.EMPTY_GUIDE
@@ -35,6 +45,7 @@ object WalletHomeBuilder {
         if (!hasPositions && showTopMovers) cards += WalletHomeCardType.TOP_MOVERS
 
         if (showReferral) cards += WalletHomeCardType.REFERRAL
+        if (walletType == WalletHomeType.PRIVACY && hasCollectibles) cards += WalletHomeCardType.COLLECTIBLES
         cards += WalletHomeCardType.SUPPORT
 
         return cards

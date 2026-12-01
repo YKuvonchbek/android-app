@@ -1,11 +1,8 @@
 package one.mixin.android
 
 import android.graphics.Color
-import com.checkout.base.model.CardScheme
-import com.checkout.base.model.Environment
-import com.checkout.risk.RiskEnvironment
-import com.google.android.gms.wallet.WalletConstants
 import okhttp3.Dns
+import one.mixin.android.Constants.ChainId.Arc
 import one.mixin.android.Constants.ChainId.Arbitrum
 import one.mixin.android.Constants.ChainId.Avalanche
 import one.mixin.android.Constants.ChainId.BITCOIN_CHAIN_ID
@@ -15,6 +12,8 @@ import one.mixin.android.Constants.ChainId.ETHEREUM_CHAIN_ID
 import one.mixin.android.Constants.ChainId.LIGHTNING_NETWORK_CHAIN_ID
 import one.mixin.android.Constants.ChainId.Optimism
 import one.mixin.android.Constants.ChainId.Polygon
+import one.mixin.android.Constants.ChainId.Robinhood
+import one.mixin.android.Constants.ChainId.XLayer
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.net.CustomDns
 import one.mixin.android.net.SequentialDns
@@ -29,6 +28,7 @@ object Constants {
         const val Mixin_URL = "https://mixin-api.zeromesh.net/"
         const val Mixin_WS_URL = "wss://mixin-blaze.zeromesh.net"
         const val CASH_URL = "https://api.cash.mixin.one/"
+        const val EARN_URL = "https://api.earn.mixin.one/"
         const val CASH_HOME_URL = "https://cash.mixin.one"
 
         const val GIPHY_URL = "https://api.giphy.com/v1/"
@@ -42,7 +42,9 @@ object Constants {
         const val INSCRIPTION = "https://mixin.one/inscriptions/"
         const val MARKETPLACE = "https://rune.fan/items/"
         const val SPACE = "https://mixin.space/tx/"
-        const val CUSTOMER_SERVICE = "https://go.crisp.chat/chat/embed/?website_id=52662bba-be49-4b06-9edc-7baa9a78f714"
+        const val CUSTOMER_SERVICE = "https://mixin.one/support"
+        const val TRADE_PRO = "mixin://apps/af82d6d4-aec8-419a-8f7d-edfecf7a7725?action=open&page=perps-pro"
+        const val SAFE_RENEW_PLAN = "mixin://apps/b5418449-9ed6-4979-a690-82690949c542?action=open&modal=plan&plan=renew"
     }
 
     object Tip {
@@ -73,6 +75,7 @@ object Constants {
         const val PREF_HAS_WITHDRAWAL_ADDRESS_SET = "pref_has_withdrawal_address_set"
         const val PREF_RECENT_USED_BOTS = "pref_recent_used_bots"
         const val PREF_RECENT_SEARCH = "pref_recent_search"
+        const val PREF_MARKET_RECENT_SEARCH = "pref_market_recent_search"
         const val PREF_DELETE_MOBILE_CONTACTS = "pref_delete_mobile_contacts"
         const val PREF_FIAT_MAP = "pref_fiat_map"
         const val PREF_BATTERY_OPTIMIZE = "pref_battery_optimize"
@@ -90,7 +93,7 @@ object Constants {
         const val PREF_APP_ENTER_BACKGROUND = "pref_app_enter_background"
         const val PREF_DEVICE_SDK = "pref_device_sdk"
         const val PREF_TEXT_SIZE = "pref_text_size"
-        const val PREF_ATTACHMENT = "pref_attachment"
+        const val PREF_GLASS_BOTTOM_NAV = "pref_glass_bottom_nav"
         const val PREF_CLEANUP_THUMB = "pref_cleanup_thumb"
         const val PREF_CLEANUP_QUOTE_CONTENT = "pref_cleanup_quote_content"
         const val PREF_TRANSFER_SCENE = "pref_transfer_scene"
@@ -98,7 +101,6 @@ object Constants {
         const val PREF_LOGIN_OR_SIGN_UP = "pref_login_or_sign_up"
         const val PREF_NOTIFY_ENABLE_BIOMETRIC = "pref_notify_enable_biometric"
         const val PREF_SNAPSHOT_OFFSET = "pref_snapshot_offset"
-        const val PREF_EXPLORE_SELECT = "pref_explore_select"
         const val PREF_SWAP_SLIPPAGE = "pref_swap_slippage"
         const val PREF_SWAP_LAST_PAIR = "pref_swap_last_pair"
         const val PREF_LIMIT_SWAP_LAST_PAIR = "pref_limit_swap_last_pair"
@@ -110,6 +112,7 @@ object Constants {
         const val PREF_INSCRIPTION_ORDER = "pref_inscription_order"
         const val PREF_ROUTE_BOT_PK = "pref_route_bot_pk"
         const val PREF_CASH_BOT_PK = "pref_cash_bot_pk"
+        const val PREF_EARN_BOT_PK = "pref_earn_bot_pk"
         const val PREF_CASH_ACCOUNT = "pref_cash_account"
 
         const val PREF_REFERRAL_BOT_PK = "pref_referral_bot_pk"
@@ -126,7 +129,7 @@ object Constants {
 
         const val PREF_TRADE_LIMIT_ORDER_BADGE_DISMISSED = "pref_trade_limit_order_badge_dismissed"
         const val PREF_TRADE_PERPETUAL_BADGE_DISMISSED = "pref_trade_perpetual_badge_dismissed"
-        const val PREF_TRADE_PERPETUAL_ORDER_BADGE_DISMISSED = "pref_trade_perpetual_order_badge_dismissed"
+        const val PREF_TRADE_PRO_BADGE_DISMISSED = "pref_trade_pro_badge_dismissed"
         const val PREF_PERPS_ACCEPTED_ASSET_IDS = "pref_perps_accepted_asset_ids"
         const val PREF_PERPS_ACCEPTED_ASSET_IDS_ORDERED = "pref_perps_accepted_asset_ids_ordered"
         const val PREF_PERPS_ACCEPTED_ASSET_IDS_V2 = "pref_perps_accepted_asset_ids_v2"
@@ -221,7 +224,7 @@ object Constants {
     object DataBase {
         const val DB_NAME = "mixin.db"
         const val MINI_VERSION = 15
-        const val CURRENT_VERSION = 72
+        const val CURRENT_VERSION = 73
 
         const val FTS_DB_NAME = "fts.db"
         const val PENDING_DB_NAME = "pending.db"
@@ -246,6 +249,7 @@ object Constants {
     object CIRCLE {
         const val CIRCLE_ID = "circle_id"
         const val CIRCLE_NAME = "circle_name"
+        const val CONVERSATION_FILTER = "conversation_filter"
     }
 
     object Download {
@@ -270,12 +274,14 @@ object Constants {
     }
 
 
-    val Web3EvmChainIds = listOf(ETHEREUM_CHAIN_ID, Polygon, BinanceSmartChain, Base, Arbitrum, Optimism, Avalanche, ChainId.HyperEVM)
-    val Web3ChainIds = listOf(ETHEREUM_CHAIN_ID, Polygon, BinanceSmartChain, Base, Arbitrum, Optimism, Avalanche, ChainId.HyperEVM)
+    val Web3EvmChainIds = listOf(ETHEREUM_CHAIN_ID, Polygon, BinanceSmartChain, Base, Arbitrum, Optimism, Avalanche, ChainId.HyperEVM, XLayer, Robinhood, Arc)
+    val Web3ChainIds = listOf(ETHEREUM_CHAIN_ID, Polygon, BinanceSmartChain, Base, Arbitrum, Optimism, Avalanche, ChainId.HyperEVM, XLayer, Robinhood, Arc)
+    val Web3UtxoChainIds = listOf(BITCOIN_CHAIN_ID, ChainId.PEARL_CHAIN_ID, ChainId.Litecoin)
 
     object ChainId {
         const val RIPPLE_CHAIN_ID = "23dfb5a5-5d7b-48b6-905f-3970e3176e27"
         const val BITCOIN_CHAIN_ID = "c6d0c728-2624-429b-8e0d-d9d19b6592fa"
+        const val PEARL_CHAIN_ID = "e1bf305c-0d49-397d-85bd-55b9eaadafba"
         const val ETHEREUM_CHAIN_ID = "43d61dcd-e413-450d-80b8-101d5e903357"
         const val EOS_CHAIN_ID = "6cfe566e-4aad-470b-8c9a-2fd35b49c68d"
         const val TRON_CHAIN_ID = "25dabac5-056a-48ff-b9f9-f67395dc407c"
@@ -301,10 +307,18 @@ object Constants {
 
         const val HyperEVM = "36d23d9e-bf4e-3ede-a12d-26f1f1f9fd2f"
 
+        const val XLayer = "37f5a4d1-905f-3b34-8291-c37438c7dcfc"
+
+        const val Robinhood = "b304e03d-d004-3102-875b-8266f8407a1a"
+
+        const val Arc = "3f42cb95-274e-366b-9ab7-e1528d929a06"
+
         const val TON_CHAIN_ID = "ef660437-d915-4e27-ad3f-632bfb6ba0ee"
     }
 
     object AssetId {
+        const val PEARL_ASSET_ID = ChainId.PEARL_CHAIN_ID
+        const val PEARL_KERNEL_ASSET_ID = "d71e09b4943441003ed011be0cbfbe3692e796fe22c612388c27f7e6432806f2"
         const val MGD_ASSET_ID = "b207bce9-c248-4b8e-b6e3-e357146f3f4c"
         const val BYTOM_CLASSIC_ASSET_ID = "443e1ef5-bc9b-47d3-be77-07f328876c50"
         const val OMNI_USDT_ASSET_ID = "815b0b1a-2764-3736-8faa-42d694fa620a"
@@ -346,12 +360,17 @@ object Constants {
             ETHEREUM_CHAIN_ID to "Ethereum",
             Base to "Base",
             Optimism to "Optimism",
-            Arbitrum to "Arbitrum"
+            Arbitrum to "Arbitrum",
+            Robinhood to "Robinhood",
         )
 
         val btcAssets = mapOf(
             BITCOIN_CHAIN_ID to "Bitcoin",
             LIGHTNING_NETWORK_CHAIN_ID to "Lightning",
+        )
+
+        val pearlAssets = mapOf(
+            PEARL_ASSET_ID to "Pearl",
         )
 
     }
@@ -415,6 +434,8 @@ object Constants {
         const val DB_DEBUG_WARNING = "db_debug_warning"
         const val LOG_AND_DEBUG = "log_and_debug"
         const val WALLET_CONNECT_DEBUG = "wallet_connect_debug"
+        const val SHOW_CASH_ACCOUNT = "debug_show_cash_account"
+        const val SHOW_EARN_ACCOUNT = "debug_show_earn_account"
         const val BOT_SIGN_DEBUG_APP_PREFIX = "bot_sign_debug_app_"
 
         fun botSignDebugAppKey(appId: String) = "$BOT_SIGN_DEBUG_APP_PREFIX$appId"
@@ -432,6 +453,7 @@ object Constants {
     const val SLEEP_MILLIS: Long = 1000
     const val INTERVAL_24_HOURS: Long = (1000 * 60 * 60 * 24).toLong()
     const val INTERVAL_48_HOURS: Long = (1000 * 60 * 60 * 48).toLong()
+    const val INTERVAL_1_HOUR: Long = (1000 * 60 * 60).toLong()
     const val INTERVAL_10_MINS: Long = (1000 * 60 * 10).toLong()
     const val INTERVAL_30_MINS: Long = (1000 * 60 * 30).toLong()
     const val INTERVAL_1_MIN: Long = (1000 * 60).toLong()
@@ -491,6 +513,8 @@ object Constants {
 
     const val MIXIN_CASH_USER_ID = "41d16c28-0c3a-493d-a2b4-b57875371abf"
 
+    const val MIXIN_EARN_USER_ID = "bdf06719-2c0c-440f-a2cc-2a92de997dfa"
+
     const val MIXIN_FEE_USER_ID = "674d6776-d600-4346-af46-58e77d8df185"
 
     const val MIXIN_ALERT_USER_ID = "e91728d9-d9f5-4e66-bc59-a3e1ed5eec7f"
@@ -528,25 +552,6 @@ object Constants {
     const val TEAM_BOT_NAME = ""
 
     object RouteConfig {
-        const val PAN_ONLY = "pan_only"
-        const val CRYPTOGRAM_3DS = "cryptogram_3ds"
-
-        val SUPPORTED_METHODS =
-            listOf(
-                "PAN_ONLY",
-                "CRYPTOGRAM_3DS",
-            )
-
-        val SUPPORTED_NETWORKS =
-            listOf(
-                "VISA",
-                "MASTERCARD",
-                "AMEX",
-                "JCB",
-            )
-
-        val SUPPORTED_CARD_SCHEME = listOf(CardScheme.VISA, CardScheme.MASTERCARD, CardScheme.AMERICAN_EXPRESS, CardScheme.JCB)
-
         const val ROUTE_BOT_USER_ID = "61cb8dd4-16b1-4744-ba0c-7b2d2e52fc59"
         const val REFERRAL_BOT_USER_ID = "b35af74d-cca6-400c-a62b-5a7e659de91e"
         const val SAFE_BOT_USER_ID = "b5418449-9ed6-4979-a690-82690949c542"
@@ -554,20 +559,5 @@ object Constants {
         const val ROUTE_BOT_URL = "https://api.route.mixin.one"
 
         const val REFERRAL_API_URL = "https://api.reward.mixin.one"
-        const val GOOGLE_PAY = "googlepay"
-
-        const val PAYMENTS_ENVIRONMENT = WalletConstants.ENVIRONMENT_PRODUCTION
-
-        const val PAYMENTS_GATEWAY = "checkoutltd"
-
-        val CHECKOUT_ENVIRONMENT: Environment = Environment.PRODUCTION
-
-        val RISK_ENVIRONMENT = RiskEnvironment.PRODUCTION
-
-        val ENVIRONMENT_3DS = com.checkout.threeds.Environment.PRODUCTION
-
-        const val WEB3_URL = "https://web3-api.mixin.one"
-
-        const val WEB3_BOT_USER_ID = "57eff6cd-038b-4ad6-abab-5792f95e05d7"
     }
 }

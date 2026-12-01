@@ -8,6 +8,31 @@ import org.junit.Test
 
 class WalletHomeBuilderTest {
     @Test
+    fun collectiblesPrecedeSupportOnlyInPrivacyWalletsWithCollectibles() {
+        for (type in WalletHomeType.entries) {
+            for (hasCollectibles in listOf(false, true)) {
+                val cards = WalletHomeBuilder.build(
+                    walletType = type,
+                    hasAssetValue = true,
+                    showBanner = false,
+                    showReferral = true,
+                    hasPositions = false,
+                    hasTopMovers = true,
+                    hasTransactions = true,
+                    hasCollectibles = hasCollectibles,
+                )
+                val expected = mutableListOf(WalletHomeCardType.BALANCE, WalletHomeCardType.TOKENS)
+                expected += WalletHomeCardType.TRANSACTIONS
+                if (type == WalletHomeType.PRIVACY) expected += WalletHomeCardType.TOP_MOVERS
+                expected += WalletHomeCardType.REFERRAL
+                if (type == WalletHomeType.PRIVACY && hasCollectibles) expected += WalletHomeCardType.COLLECTIBLES
+                expected += WalletHomeCardType.SUPPORT
+                assertEquals(expected, cards)
+            }
+        }
+    }
+
+    @Test
     fun privacyWalletWithPositionsDoesNotShowTopMovers() {
         val cards = WalletHomeBuilder.build(
             walletType = WalletHomeType.PRIVACY,
@@ -225,6 +250,29 @@ class WalletHomeBuilderTest {
             listOf(
                 WalletHomeCardType.BALANCE,
                 WalletHomeCardType.BANNER,
+                WalletHomeCardType.TOKENS,
+                WalletHomeCardType.SUPPORT,
+            ),
+            cards,
+        )
+    }
+
+    @Test
+    fun watchingWalletDoesNotShowFundEmptyGuide() {
+        val cards = WalletHomeBuilder.build(
+            walletType = WalletHomeType.CLASSIC,
+            hasAssetValue = false,
+            showBanner = false,
+            showReferral = false,
+            hasPositions = false,
+            hasTopMovers = false,
+            hasTransactions = false,
+            isWatchWallet = true,
+        )
+
+        assertEquals(
+            listOf(
+                WalletHomeCardType.BALANCE,
                 WalletHomeCardType.TOKENS,
                 WalletHomeCardType.SUPPORT,
             ),
